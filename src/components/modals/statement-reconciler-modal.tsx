@@ -1,0 +1,763 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  FileSpreadsheet,
+  FileUp,
+  Loader2,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
+import { Badge, Modal } from "@/components/ui/primitives";
+import { useFinance } from "@/context/finance-context";
+import type { ParsedPdfStatementResult } from "@/lib/finance/pdf-statement-parser";
+import {
+  buildSampleStatementForPeriod,
+  parseAndReconcileStatement,
+  reconcileParsedPdfEntries,
+  type ReconciledStatementLine,
+  type ReconcileStatus,
+} from "@/lib/finance/statement-reconciler";
+import { formatMoney, formatPeriodLong } from "@/lib/utils";
+import type { PaymentMethod } from "@/types/finance";
+
+const inputClass =
+  "w-full rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs text-[#111318] focus:border-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6] dark:focus:border-emerald-400";
+
+export function StatementReconcilerModal() {
+  const {
+    state,
+    activeWorkspace,
+    selectedPeriod,
+    currentFxRate,
+    reconcileModalOpen,
+    reconcileInitialSource,
+    closeReconcileModal,
+    importReconciledStatementItems,
+  } = useFinance();
+
+  const wsCards = useMemo(
+    () => state.creditCards.filter((c) => c.workspace_id === activeWorkspace.id),
+    [state.creditCards, activeWorkspace.id]
+  );
+
+  const [sourceType, setSourceType] = useState<"CREDIT_CARD" | "MERCADO_PAGO">(
+    reconcileInitialSource
+  );
+  const [cardId, setCardId] = useState(wsCards[0]?.id ?? "");
+  const [targetPeriod, setTargetPeriod] = useState(selectedPeriod);
+  const [rawText, setRawText] = useState("");
+  const [showTextArea, setShowTextArea] = useState(false);
+
+  const [parsedPdf, setParsedPdf] = useState<ParsedPdfStatementResult | null>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [consolidateYields, setConsolidateYields] = useState(true);
+  const [consolidateTolls, setConsolidateTolls] = useState(true);
+
+  const [lines, setLines] = useState<ReconciledStatementLine[]>([]);
+  const [loadingPdf, setLoadingPdf] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [showAvoided, setShowAvoided] = useState(true);
+
+  useEffect(() => {
+    if (reconcileModalOpen) {
+      setSourceType(reconcileInitialSource);
+      setTargetPeriod(selectedPeriod);
+      setFeedback(null);
+      setErrorMsg(null);
+    }
+  }, [reconcileModalOpen, reconcileInitialSource, selectedPeriod]);
+
+  useEffect(() => {
+    if (!wsCards.some((c) => c.id === cardId)) {
+      setCardId(wsCards[0]?.id ?? "");
+    }
+  }, [wsCards, cardId]);
+
+  const rebuildFromParsedPdf = (
+    parsed: ParsedPdfStatementResult,
+    nextYields: boolean,
+    nextTolls: boolean,
+    periodToUse: string
+  ) => {
+    const reconciled = reconcileParsedPdfEntries({
+      parsed,
+      workspaceId: activeWorkspace.id,
+      targetPeriod: periodToUse,
+      existingTransactions: state.transactions,
+      existingInstallments: state.installments,
+      existingPlans: state.installmentPlans,
+      rules: state.keywordRules,
+      currentFxRate,
+      consolidateYields: nextYields,
+      consolidateTolls: nextTolls,
+    });
+    setLines(reconciled);
+  };
+
+  const applyParsedPdfResult = (
+    fileName: string,
+    parsed: ParsedPdfStatementResult
+  ) => {
+    setUploadedFileName(fileName);
+    setParsedPdf(parsed);
+    setErrorMsg(null);
+    setFeedback(null);
+
+    const nextSource =
+      parsed.format === "MP_ACCOUNT" ? "MERCADO_PAGO" : "CREDIT_CARD";
+    setSourceType(nextSource);
+
+    const nextPeriod = parsed.statementPeriod ?? selectedPeriod;
+    setTargetPeriod(nextPeriod);
+
+    // Preseleccionar tarjeta coincidente por nombre si existe
+    if (parsed.format === "SANTANDER_VISA") {
+      const matchCard = wsCards.find((c) => /visa|santander/i.test(c.nombre));
+      if (matchCard) setCardId(matchCard.id);
+    } else if (parsed.format === "MP_CREDIT_CARD") {
+      const matchCard = wsCards.find((c) => /mercado/i.test(c.nombre));
+      if (matchCard) setCardId(matchCard.id);
+    }
+
+    rebuildFromParsedPdf(parsed, consolidateYields, consolidateTolls, nextPeriod);
+  };
+
+  const handleFileUpload = async (file: File) => {
+    setErrorMsg(null);
+    setFeedback(null);
+
+    if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
+      setLoadingPdf(true);
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("fallbackPeriod", selectedPeriod);
+        const res = await fetch("/api/statements/parse-pdf", {
+          method: "POST",
+          body: fd,
+        });
+        const json = (await res.json()) as {
+          fileName?: string;
+          parsed?: ParsedPdfStatementResult;
+          error?: string;
+        };
+        if (!res.ok || !json.parsed) {
+          setErrorMsg(json.error ?? "No se pudo leer el archivo PDF.");
+          return;
+        }
+        applyParsedPdfResult(json.fileName ?? file.name, json.parsed);
+      } catch {
+        setErrorMsg("Error de red al analizar el archivo PDF.");
+      } finally {
+        setLoadingPdf(false);
+      }
+      return;
+    }
+
+    // CSV o TXT
+    const text = await file.text();
+    setUploadedFileName(file.name);
+    setParsedPdf(null);
+    setRawText(text);
+    analyzeRawText(text);
+  };
+
+  const analyzeRawText = (textOverride?: string) => {
+    const src = textOverride ?? rawText;
+    const defaultMethod: PaymentMethod =
+      sourceType === "MERCADO_PAGO" ? "MERCADO_PAGO" : "CREDITO";
+    const result = parseAndReconcileStatement({
+      rawText: src,
+      workspaceId: activeWorkspace.id,
+      targetPeriod,
+      defaultPaymentMethod: defaultMethod,
+      existingTransactions: state.transactions,
+      existingInstallments: state.installments,
+      existingPlans: state.installmentPlans,
+      rules: state.keywordRules,
+      currentFxRate,
+    });
+    setParsedPdf(null);
+    setLines(result);
+    setFeedback(null);
+  };
+
+  const updateLine = (id: string, patch: Partial<ReconciledStatementLine>) => {
+    setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  };
+
+  const matchedLines = lines.filter((l) => l.status === "MATCHED");
+  const newLines = lines.filter((l) => l.status === "NEW");
+  const taxLines = lines.filter((l) => l.status === "TAX_FEE");
+  const avoidedLines = lines.filter(
+    (l) => l.status === "SELF_TRANSFER" || l.status === "CARD_PAYMENT"
+  );
+  const ignoredLines = lines.filter((l) => l.status === "IGNORED");
+
+  const handleConfirm = async () => {
+    const res = await importReconciledStatementItems({
+      cardId: sourceType === "CREDIT_CARD" && cardId ? cardId : undefined,
+      period: targetPeriod,
+      closingDate: parsedPdf?.closingDate ?? null,
+      dueDate: parsedPdf?.dueDate ?? null,
+      newLines,
+      taxLines,
+    });
+    setFeedback(
+      `Se importaron ${res.importedCount} movimiento(s) en ${formatPeriodLong(targetPeriod)}` +
+        (res.taxAddedArs > 0
+          ? ` y se imputaron ${formatMoney(res.taxAddedArs, "ARS")} netos de impuestos/sellos.`
+          : ".")
+    );
+    setLines([]);
+    setParsedPdf(null);
+    setRawText("");
+  };
+
+  const hasYieldEntries =
+    parsedPdf?.entries.some((e) => e.entryKind === "YIELD") ?? false;
+  const hasTollEntries =
+    parsedPdf?.entries.some((e) => e.entryKind === "TOLL") ?? false;
+
+  return (
+    <Modal
+      open={reconcileModalOpen}
+      onClose={closeReconcileModal}
+      title="Mesa de conciliación de resumen (PDF / CSV)"
+      subtitle="Subí un resumen en PDF (banco o billetera) o CSV para revisar coincidencias y faltantes antes de guardar"
+      maxWidthClass="sm:max-w-4xl"
+    >
+      <div className="space-y-4">
+        {/* ZONA DE CARGA DIRECTA DE PDF + DEMO CSV */}
+        <div className="rounded-2xl border border-dashed border-[#c9c4b8] bg-[#faf9f6] p-4 dark:border-[#2a3446] dark:bg-[#171d29]">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#111318] text-emerald-400 dark:bg-[#0a0d12]">
+                {loadingPdf ? (
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                ) : (
+                  <FileUp className="h-5 w-5" />
+                )}
+              </div>
+              <div>
+                <p className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                  Subí tu archivo PDF del banco o Mercado Pago
+                </p>
+                <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  Detecta fechas, cuotas (X de Y), consumos en USD, impuestos/sellos y filtra transferencias propias.
+                </p>
+              </div>
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400">
+              <FileUp className="h-4 w-4" />
+              Elegir PDF / CSV
+              <input
+                type="file"
+                accept=".pdf,.csv,.txt"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleFileUpload(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#e2dfd6] pt-3 dark:border-[#2a3446]">
+            <button
+              type="button"
+              onClick={() => {
+                const sample = buildSampleStatementForPeriod(targetPeriod);
+                setUploadedFileName(null);
+                setRawText(sample);
+                analyzeRawText(sample);
+              }}
+              className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
+            >
+              Probar con extracto demo (CSV)
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTextArea(!showTextArea)}
+              className="ml-auto text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+            >
+              {showTextArea ? "Ocultar texto manual" : "Pegar texto / CSV manual"}
+            </button>
+          </div>
+        </div>
+
+        {/* DESTINO DEL RESUMEN (ORIGEN, TARJETA, PERÍODO QUE IMPUTA) */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+              Tipo de resumen
+            </label>
+            <select
+              value={sourceType}
+              onChange={(e) =>
+                setSourceType(e.target.value as "CREDIT_CARD" | "MERCADO_PAGO")
+              }
+              className={inputClass}
+            >
+              <option value="CREDIT_CARD">Tarjeta de Crédito</option>
+              <option value="MERCADO_PAGO">Mercado Pago / Cuenta</option>
+            </select>
+          </div>
+
+          {sourceType === "CREDIT_CARD" && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                Tarjeta destino
+              </label>
+              <select
+                value={cardId}
+                onChange={(e) => setCardId(e.target.value)}
+                className={inputClass}
+              >
+                <option value="">Cargar como movimientos sueltos</option>
+                {wsCards.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+              Período presupuestario destino
+            </label>
+            <input
+              type="month"
+              value={targetPeriod}
+              onChange={(e) => {
+                const nextP = e.target.value;
+                setTargetPeriod(nextP);
+                if (parsedPdf) {
+                  rebuildFromParsedPdf(
+                    parsedPdf,
+                    consolidateYields,
+                    consolidateTolls,
+                    nextP
+                  );
+                }
+              }}
+              className={`${inputClass} font-mono-num`}
+            />
+          </div>
+        </div>
+
+        {/* CUADRO MANUAL OPCIONAL */}
+        {showTextArea && (
+          <div className="space-y-2 rounded-xl border border-[#e2dfd6] p-3 dark:border-[#1f2735]">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                Pegar extracto en texto o CSV
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const sample = buildSampleStatementForPeriod(targetPeriod);
+                  setRawText(sample);
+                  analyzeRawText(sample);
+                }}
+                className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+              >
+                Usar ejemplo CSV
+              </button>
+            </div>
+            <textarea
+              rows={3}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder={`05/11/2026;Farmacity;$32.400`}
+              className={`${inputClass} font-mono-num`}
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={!rawText.trim()}
+                onClick={() => analyzeRawText()}
+                className="rounded-xl bg-[#111318] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12]"
+              >
+                Analizar texto manual
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* METADATA DETECTADA DEL PDF + CHECKBOXES DE CONSOLIDACIÓN */}
+        {parsedPdf && (
+          <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs dark:border-indigo-800/70 dark:bg-indigo-950/25">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <strong className="text-[#111318] dark:text-[#f3f4f6]">
+                  {parsedPdf.formatLabel}
+                </strong>
+                {uploadedFileName && (
+                  <Badge variant="default">{uploadedFileName}</Badge>
+                )}
+              </div>
+              <div className="font-mono-num flex flex-wrap items-center gap-2 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
+                {parsedPdf.closingDate && <span>Cierre: {parsedPdf.closingDate}</span>}
+                {parsedPdf.dueDate && <span>· Vto: {parsedPdf.dueDate}</span>}
+                {parsedPdf.declaredTotalArs !== null && (
+                  <span>
+                    · Total PDF: {formatMoney(parsedPdf.declaredTotalArs, "ARS")}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {(hasYieldEntries || hasTollEntries) && (
+              <div className="flex flex-wrap gap-4 border-t border-indigo-200/70 pt-2 dark:border-indigo-800/50">
+                {hasYieldEntries && (
+                  <label className="flex cursor-pointer items-center gap-2 font-medium text-[#111318] dark:text-[#f3f4f6]">
+                    <input
+                      type="checkbox"
+                      checked={consolidateYields}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setConsolidateYields(checked);
+                        rebuildFromParsedPdf(
+                          parsedPdf,
+                          checked,
+                          consolidateTolls,
+                          targetPeriod
+                        );
+                      }}
+                    />
+                    Agrupar Rendimientos diarios en 1 solo ingreso mensual
+                  </label>
+                )}
+                {hasTollEntries && (
+                  <label className="flex cursor-pointer items-center gap-2 font-medium text-[#111318] dark:text-[#f3f4f6]">
+                    <input
+                      type="checkbox"
+                      checked={consolidateTolls}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setConsolidateTolls(checked);
+                        rebuildFromParsedPdf(
+                          parsedPdf,
+                          consolidateYields,
+                          checked,
+                          targetPeriod
+                        );
+                      }}
+                    />
+                    Agrupar Peajes en 1 solo gasto mensual
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+            {errorMsg}
+          </div>
+        )}
+
+        {feedback && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200">
+            {feedback}
+          </div>
+        )}
+
+        {/* RESULTADOS EN 4 SECCIONES */}
+        {lines.length > 0 && (
+          <div className="space-y-3 border-t border-[#e2dfd6] pt-3 dark:border-[#1f2735]">
+            {/* 1. YA REGISTRADOS */}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-800/60 dark:bg-emerald-950/20">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
+                  Ya registrados / Coincidencias ({matchedLines.length})
+                </span>
+                <Badge variant="success">No se duplicarán</Badge>
+              </div>
+              {matchedLines.length === 0 ? (
+                <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  No se detectaron coincidencias con movimientos cargados previamente en {targetPeriod}.
+                </p>
+              ) : (
+                <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                  {matchedLines.map((line) => (
+                    <div
+                      key={line.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs dark:border-emerald-900/50 dark:bg-[#11161f]"
+                    >
+                      <div>
+                        <p className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                          {line.descripcion} (
+                          <span className="font-mono-num">
+                            {formatMoney(line.monto, line.moneda)}
+                          </span>
+                          )
+                        </p>
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                          Coincide con: &ldquo;{line.matchedDescripcion}&rdquo; (
+                          {line.matchedFecha})
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => updateLine(line.id, { status: "NEW" })}
+                        className="rounded-lg border border-[#e2dfd6] px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:text-[#d1d5db]"
+                      >
+                        No es el mismo → Pasar a Nuevos
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 2. NUEVOS PARA IMPORTAR */}
+            <div className="rounded-xl border border-sky-200 bg-sky-50/40 p-3 dark:border-sky-800/60 dark:bg-sky-950/20">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-bold text-sky-900 dark:text-sky-300">
+                  Nuevos para importar ({newLines.length})
+                </span>
+                <Badge variant="info">Editables antes de guardar</Badge>
+              </div>
+              {newLines.length === 0 ? (
+                <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  No quedaron ítems nuevos por importar.
+                </p>
+              ) : (
+                <div className="max-h-72 space-y-2 overflow-y-auto">
+                  {newLines.map((line) => (
+                    <div
+                      key={line.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs dark:border-sky-900/50 dark:bg-[#11161f]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={line.tipo === "INGRESO" ? "success" : "default"}
+                          >
+                            {line.tipo === "INGRESO" ? "Ingreso" : "Gasto"}
+                          </Badge>
+                          {line.cuotaActual && line.cantidadCuotas && (
+                            <Badge variant="indigo">
+                              Cuota {line.cuotaActual}/{line.cantidadCuotas}
+                            </Badge>
+                          )}
+                          <input
+                            type="text"
+                            value={line.descripcion}
+                            onChange={(e) =>
+                              updateLine(line.id, { descripcion: e.target.value })
+                            }
+                            className="min-w-[160px] flex-1 bg-transparent font-semibold text-[#111318] focus:outline-none dark:text-[#f3f4f6]"
+                          />
+                        </div>
+                        <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88]">
+                          {line.fecha} · {formatMoney(line.monto, line.moneda)}
+                          {line.reasonHint ? ` · ${line.reasonHint}` : ""}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={line.category_id ?? ""}
+                          onChange={(e) =>
+                            updateLine(line.id, {
+                              category_id: e.target.value || null,
+                            })
+                          }
+                          className="rounded-lg border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1 text-[11px] dark:border-[#2a3446] dark:bg-[#171d29]"
+                        >
+                          <option value="">General</option>
+                          {state.categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.nombre}
+                            </option>
+                          ))}
+                        </select>
+
+                        {line.tipo === "EGRESO" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateLine(line.id, {
+                                es_necesario: !line.es_necesario,
+                              })
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                              line.es_necesario
+                                ? "bg-sky-600 text-white"
+                                : "bg-amber-500 text-white dark:text-[#0a0d12]"
+                            }`}
+                          >
+                            {line.es_necesario ? "Necesario" : "Evitable"}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateLine(line.id, {
+                              status: "IGNORED" as ReconcileStatus,
+                            })
+                          }
+                          className="rounded-lg border border-[#e2dfd6] px-2 py-1 text-[11px] text-[#747b88] hover:text-rose-600 dark:border-[#2a3446]"
+                        >
+                          Ignorar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 3. IMPUESTOS, SELLOS Y DEVOLUCIONES */}
+            {taxLines.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-800/60 dark:bg-amber-950/20">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                    Impuestos, sellos y devoluciones ({taxLines.length})
+                  </span>
+                  <Badge variant="warning">
+                    {sourceType === "CREDIT_CARD" && cardId
+                      ? "Se integra al resumen de la tarjeta"
+                      : "Se carga como movimiento"}
+                  </Badge>
+                </div>
+                <div className="max-h-40 space-y-1.5 overflow-y-auto">
+                  {taxLines.map((line) => (
+                    <label
+                      key={line.id}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs dark:border-amber-900/50 dark:bg-[#11161f]"
+                    >
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={line.includeTaxInCardOverride}
+                          onChange={(e) =>
+                            updateLine(line.id, {
+                              includeTaxInCardOverride: e.target.checked,
+                            })
+                          }
+                        />
+                        <span className="font-semibold">{line.descripcion}</span>
+                      </span>
+                      <span
+                        className={`font-mono-num font-bold ${
+                          line.tipo === "INGRESO"
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-amber-900 dark:text-amber-300"
+                        }`}
+                      >
+                        {line.tipo === "INGRESO" ? "-" : ""}
+                        {formatMoney(line.monto, line.moneda)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 4. EVITADOS AUTOMÁTICAMENTE PARA NO DUPLICAR */}
+            {avoidedLines.length > 0 && (
+              <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#2a3446] dark:bg-[#171d29]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#49505b] dark:text-[#d1d5db]">
+                    <ShieldAlert className="h-4 w-4 text-[#747b88]" />
+                    <span>
+                      Evitados automáticamente para no duplicar ({avoidedLines.length})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAvoided(!showAvoided)}
+                    className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                  >
+                    {showAvoided ? "Ocultar" : "Ver detalle"}
+                  </button>
+                </div>
+                {showAvoided && (
+                  <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
+                    {avoidedLines.map((line) => (
+                      <div
+                        key={line.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]"
+                      >
+                        <div>
+                          <p className="font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                            {line.descripcion} (
+                            <span className="font-mono-num">
+                              {formatMoney(line.monto, line.moneda)}
+                            </span>
+                            )
+                          </p>
+                          <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                            {line.fecha} · {line.reasonHint}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateLine(line.id, { status: "NEW" })}
+                          className="rounded-lg border border-[#e2dfd6] px-2 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:text-[#d1d5db]"
+                        >
+                          Incluir como nuevo
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {ignoredLines.length > 0 && (
+              <p className="text-[11px] text-[#747b88]">
+                {ignoredLines.length} ítem(s) ignorados manualmente.
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={newLines.length === 0 && taxLines.length === 0}
+              onClick={handleConfirm}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Confirmar e importar {newLines.length} movimiento(s) y{" "}
+              {taxLines.filter((t) => t.includeTaxInCardOverride).length} impuesto(s)
+            </button>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+export function ReconcileLaunchButton({
+  source = "CREDIT_CARD",
+  label = "Conciliar / Subir PDF",
+}: {
+  source?: "CREDIT_CARD" | "MERCADO_PAGO";
+  label?: string;
+}) {
+  const { openReconcileModal } = useFinance();
+  return (
+    <button
+      type="button"
+      onClick={() => openReconcileModal(source)}
+      className="flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
+    >
+      <FileSpreadsheet className="h-3.5 w-3.5" />
+      {label}
+    </button>
+  );
+}

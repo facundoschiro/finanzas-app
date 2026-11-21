@@ -1,0 +1,2367 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  confirmPendingTransactionAction,
+  createInstallmentPlanAction,
+  createSharedContributionAction,
+  createTransactionAction,
+  markStatementPaidAction,
+  reconcileCashWalletAction,
+  settleReimbursementsAction,
+} from "@/actions/finance-actions";
+import { buildDemoStateSnapshot, type FinanceStateSnapshot } from "@/lib/demo-data";
+import {
+  applyKeywordRules,
+  buildCashReconciliationAdjustment,
+  calculateCashWalletBalance,
+  calculateCoupleReimbursements,
+  calculateHouseholdFund,
+  calculateUnifiedBudget,
+  getHistoricalUsdSeries,
+} from "@/lib/finance/budget";
+import {
+  DEFAULT_FALLBACK_RATES,
+  getLatestExchangeRate,
+  getLatestRatesMap,
+} from "@/lib/finance/exchange-rate";
+import {
+  generateInstallments,
+  getFutureCardCommitments,
+  suggestFirstStatementPeriod,
+} from "@/lib/finance/installments";
+import {
+  calculateProportionalDistribution,
+  calculateWorkspaceSavingsSummary,
+  convertGoalCurrency,
+} from "@/lib/finance/savings";
+import type { ReconciledStatementLine } from "@/lib/finance/statement-reconciler";
+import { createClient } from "@/lib/supabase/client";
+import {
+  addMonthsToPeriod,
+  getCurrentPeriod,
+  getTodayIso,
+} from "@/lib/utils";
+import type {
+  CardStatementOverride,
+  CreditCard,
+  Currency,
+  ExchangeRate,
+  ExchangeRateType,
+  FundOrigin,
+  InflationRate,
+  Installment,
+  InstallmentPlan,
+  KeywordRule,
+  PaymentMethod,
+  RecurringTemplate,
+  ReimbursementMode,
+  SavingsDistributionSlice,
+  SavingsGoal,
+  SavingsGoalType,
+  Transaction,
+  TransactionStatus,
+  TransactionType,
+  UnifiedBudgetSummary,
+  Workspace,
+  WorkspaceSavingsSummary,
+} from "@/types/finance";
+
+const DEMO_STORAGE_KEY = "finanzas_pareja_demo_v4";
+const LEGACY_DEMO_KEYS = [
+  "finanzas_pareja_demo_v1",
+  "finanzas_pareja_demo_v2",
+  "finanzas_pareja_demo_v3",
+];
+const THEME_STORAGE_KEY = "finanzas_theme";
+
+export type AppTheme = "light" | "dark";
+export type NavTab =
+  | "dashboard"
+  | "savings"
+  | "history"
+  | "transactions"
+  | "cards"
+  | "telegram"
+  | "settings";
+
+export type QuadrantFilter =
+  | "ALL"
+  | "FIJO_NECESARIO"
+  | "FIJO_EVITABLE"
+  | "VAR_NECESARIO"
+  | "VAR_EVITABLE";
+
+function normalizeDemoSnapshot(
+  snapshot: FinanceStateSnapshot
+): FinanceStateSnapshot {
+  let normalizedGoals: SavingsGoal[] = (snapshot.savingsGoals ?? []).map((g) => ({
+    ...g,
+    tipo_meta: g.tipo_meta ?? ("OBJETIVO_FIJO" as SavingsGoalType),
+    porcentaje_asignacion: g.porcentaje_asignacion ?? 0,
+    monto_usado: g.monto_usado ?? 0,
+  }));
+
+  const personalWs = snapshot.workspaces.find((w) => w.tipo === "PERSONAL");
+  const hasPersonalGoals = personalWs
+    ? normalizedGoals.some((g) => g.workspace_id === personalWs.id)
+    : true;
+
+  if (personalWs && !hasPersonalGoals) {
+    const defaultSnapshot = buildDemoStateSnapshot();
+    const defaultPersonalWs = defaultSnapshot.workspaces.find(
+      (w) => w.tipo === "PERSONAL"
+    );
+    const defaultPersonalGoals = defaultSnapshot.savingsGoals
+      .filter((g) => g.workspace_id === defaultPersonalWs?.id)
+      .map((g) => ({ ...g, workspace_id: personalWs.id }));
+    normalizedGoals = [...defaultPersonalGoals, ...normalizedGoals];
+  }
+
+  return {
+    ...snapshot,
+    inflationRates: snapshot.inflationRates ?? [],
+    recurringTemplates: snapshot.recurringTemplates ?? [],
+    cardStatementOverrides: snapshot.cardStatementOverrides ?? [],
+    savingsGoals: normalizedGoals,
+  };
+}
+
+export interface AddTransactionInput {
+  workspaceId?: string;
+  tipo: TransactionType;
+  descripcion: string;
+  monto: number;
+  moneda: Currency;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  metodo_pago: PaymentMethod;
+  fecha: string;
+  periodo_presupuestario?: string | null;
+  saveAsRecurring?: boolean;
+  estado?: TransactionStatus;
+  origen_fondos?: FundOrigin | null;
+  modo_reintegro?: ReimbursementMode;
+  savingsAllocation?: {
+    mode: "AUTO_PCT" | "SINGLE_GOAL" | "UNASSIGNED";
+    goalId?: string;
+  };
+  autoSaveFromIncome?: {
+    enabled: boolean;
+    pct: number;
+    allocationMode?: "AUTO_PCT" | "SINGLE_GOAL" | "UNASSIGNED";
+    goalId?: string;
+  };
+}
+
+export interface AddInstallmentPlanInput {
+  card_id: string;
+  descripcion: string;
+  monto_total: number;
+  moneda: Currency;
+  cantidad_cuotas: number;
+  fecha_compra: string;
+  es_necesario: boolean;
+  category_id: string | null;
+  first_period_override?: string;
+  origen_fondos?: FundOrigin | null;
+  modo_reintegro?: ReimbursementMode;
+}
+
+interface FinanceContextValue {
+  state: FinanceStateSnapshot;
+  activeWorkspace: Workspace;
+  activeWorkspaceId: string;
+  setActiveWorkspaceId: (id: string) => void;
+  selectedPeriod: string;
+  setSelectedPeriod: (period: string) => void;
+  displayCurrency: Currency;
+  setDisplayCurrency: (currency: Currency) => void;
+  theme: AppTheme;
+  toggleTheme: () => void;
+  activeNavTab: NavTab;
+  setActiveNavTab: (tab: NavTab) => void;
+  transactionsQuadrantFilter: QuadrantFilter;
+  setTransactionsQuadrantFilter: (q: QuadrantFilter) => void;
+  navigateToTransactionsWithQuadrant: (q: QuadrantFilter) => void;
+  reconcileModalOpen: boolean;
+  reconcileInitialSource: "CREDIT_CARD" | "MERCADO_PAGO";
+  openReconcileModal: (source?: "CREDIT_CARD" | "MERCADO_PAGO") => void;
+  closeReconcileModal: () => void;
+  beltTighteningMode: boolean;
+  setBeltTighteningMode: (val: boolean) => void;
+  latestRatesMap: Record<ExchangeRateType, number>;
+  currentFxRate: number;
+  ratesLoading: boolean;
+  refreshLiveRates: () => Promise<void>;
+  inflationLoading: boolean;
+  refreshInflationRates: () => Promise<void>;
+  upsertInflationRate: (periodo: string, ipc_mensual_pct: number) => Promise<void>;
+  budgetSummary: UnifiedBudgetSummary;
+  reimbursements: ReturnType<typeof calculateCoupleReimbursements>;
+  householdFund: ReturnType<typeof calculateHouseholdFund>;
+  savingsSummary: WorkspaceSavingsSummary;
+  cashWallet: ReturnType<typeof calculateCashWalletBalance>;
+  futureCommitments: ReturnType<typeof getFutureCardCommitments>;
+  historicalUsdSeries: ReturnType<typeof getHistoricalUsdSeries>;
+  lastAlertMessage: string | null;
+  clearAlertMessage: () => void;
+  // Mutaciones
+  addTransaction: (input: AddTransactionInput) => Promise<Transaction | null>;
+  toggleTransactionNecesario: (txId: string) => Promise<void>;
+  deleteTransaction: (txId: string) => Promise<void>;
+  confirmPendingTransaction: (txId: string, newMonto?: number) => Promise<void>;
+  createSharedContribution: (params: {
+    monto: number;
+    moneda: Currency;
+    descripcion?: string;
+  }) => Promise<void>;
+  reconcileCashWallet: (
+    actualPhysicalArs: number,
+    workspaceId?: string
+  ) => Promise<{
+    adjusted: boolean;
+    differenceArs: number;
+  }>;
+  addCreditCard: (input: {
+    nombre: string;
+    dia_cierre_habitual: number;
+    dia_vencimiento_habitual: number;
+  }) => Promise<void>;
+  updateCreditCard: (
+    cardId: string,
+    patch: Partial<
+      Pick<CreditCard, "nombre" | "dia_cierre_habitual" | "dia_vencimiento_habitual">
+    >
+  ) => Promise<void>;
+  deleteCreditCard: (cardId: string) => Promise<void>;
+  upsertCardStatementOverride: (input: {
+    card_id: string;
+    periodo: string;
+    fecha_cierre_real: string | null;
+    fecha_vencimiento_real: string | null;
+    impuestos_resumen_ars: number;
+  }) => Promise<void>;
+  addInstallmentPlan: (input: AddInstallmentPlanInput) => Promise<void>;
+  markStatementPaid: (cardId: string, period: string) => Promise<void>;
+  addRecurringTemplate: (input: {
+    tipo: TransactionType;
+    descripcion: string;
+    monto: number;
+    moneda: Currency;
+    category_id: string | null;
+    metodo_pago: PaymentMethod;
+    es_necesario: boolean;
+    dia_habitual: number;
+    workspaceId?: string;
+  }) => Promise<void>;
+  updateRecurringTemplate: (
+    templateId: string,
+    patch: Partial<RecurringTemplate>
+  ) => Promise<void>;
+  deleteRecurringTemplate: (templateId: string) => Promise<void>;
+  confirmRecurringTemplateForPeriod: (params: {
+    templateId: string;
+    period: string;
+    customMonto?: number;
+    updateBaseAmount?: boolean;
+    autoSavePct?: number;
+    autoSaveAllocMode?: "AUTO_PCT" | "UNASSIGNED";
+  }) => Promise<void>;
+  importReconciledStatementItems: (params: {
+    cardId?: string;
+    period: string;
+    closingDate?: string | null;
+    dueDate?: string | null;
+    newLines: ReconciledStatementLine[];
+    taxLines: ReconciledStatementLine[];
+  }) => Promise<{ importedCount: number; taxAddedArs: number }>;
+  settleReimbursements: () => Promise<void>;
+  addSavingsGoal: (input: {
+    nombre: string;
+    tipo_meta?: SavingsGoalType;
+    monto_objetivo: number | null;
+    monto_asignado: number;
+    moneda: Currency;
+    porcentaje_asignacion?: number;
+    icono?: string;
+    color?: string;
+  }) => Promise<void>;
+  updateSavingsGoal: (
+    goalId: string,
+    patch: Partial<
+      Pick<
+        SavingsGoal,
+        | "nombre"
+        | "tipo_meta"
+        | "monto_objetivo"
+        | "moneda"
+        | "porcentaje_asignacion"
+        | "icono"
+        | "color"
+        | "completada"
+      >
+    >
+  ) => Promise<void>;
+  deleteSavingsGoal: (goalId: string) => Promise<void>;
+  allocateToSavingsGoal: (goalId: string, delta: number) => Promise<void>;
+  withdrawFromSavingsGoal: (
+    goalId: string,
+    amount: number,
+    mode: "USE" | "RELEASE",
+    markCompleted?: boolean
+  ) => Promise<void>;
+  transferBetweenSavingsGoals: (
+    fromGoalId: string,
+    toGoalId: string,
+    amountInFromCurrency: number
+  ) => Promise<void>;
+  distributeSavingsByPercentages: (
+    amount: number,
+    currency: Currency
+  ) => Promise<SavingsDistributionSlice[]>;
+  allocateSavingsManually: (
+    entries: Array<{ goalId: string; amountInGoalCurrency: number }>
+  ) => Promise<number>;
+  updateWorkspaceConfig: (patch: Partial<Workspace>) => Promise<void>;
+  updateMemberContributionPct: (memberId: string, pct: number) => Promise<void>;
+  updateProfileTelegramId: (telegramChatId: string) => Promise<void>;
+  addKeywordRule: (input: {
+    palabra_clave: string;
+    category_id: string;
+    es_fijo: boolean;
+    es_necesario: boolean;
+  }) => Promise<void>;
+  deleteKeywordRule: (ruleId: string) => Promise<void>;
+  resetDemoData: () => void;
+}
+
+const FinanceContext = createContext<FinanceContextValue | null>(null);
+
+export function FinanceProvider({
+  initialData,
+  children,
+}: {
+  initialData: FinanceStateSnapshot | null;
+  children: React.ReactNode;
+}) {
+  const [state, setState] = useState<FinanceStateSnapshot>(() => {
+    if (initialData) {
+      return {
+        ...initialData,
+        inflationRates: initialData.inflationRates ?? [],
+        recurringTemplates: initialData.recurringTemplates ?? [],
+        cardStatementOverrides: initialData.cardStatementOverrides ?? [],
+      };
+    }
+    return buildDemoStateSnapshot();
+  });
+
+  const [activeWorkspaceId, setActiveWorkspaceIdState] = useState<string>(
+    () => state.workspaces[0]?.id ?? "ws-personal"
+  );
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(() =>
+    getCurrentPeriod()
+  );
+  const [displayCurrency, setDisplayCurrency] = useState<Currency>("ARS");
+  const [theme, setTheme] = useState<AppTheme>("light");
+  const [activeNavTab, setActiveNavTab] = useState<NavTab>("dashboard");
+  const [transactionsQuadrantFilter, setTransactionsQuadrantFilter] =
+    useState<QuadrantFilter>("ALL");
+  const [reconcileModalOpen, setReconcileModalOpen] = useState<boolean>(false);
+  const [reconcileInitialSource, setReconcileInitialSource] = useState<
+    "CREDIT_CARD" | "MERCADO_PAGO"
+  >("CREDIT_CARD");
+  const [beltTighteningMode, setBeltTighteningMode] = useState<boolean>(false);
+
+  const openReconcileModal = useCallback(
+    (source: "CREDIT_CARD" | "MERCADO_PAGO" = "CREDIT_CARD") => {
+      setReconcileInitialSource(source);
+      setReconcileModalOpen(true);
+    },
+    []
+  );
+  const closeReconcileModal = useCallback(() => {
+    setReconcileModalOpen(false);
+  }, []);
+  const [ratesLoading, setRatesLoading] = useState<boolean>(false);
+  const [inflationLoading, setInflationLoading] = useState<boolean>(false);
+  const [lastAlertMessage, setLastAlertMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const isDark = document.documentElement.classList.contains("dark");
+    setTheme(isDark ? "dark" : "light");
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: AppTheme = prev === "dark" ? "light" : "dark";
+      document.documentElement.classList.toggle("dark", next === "dark");
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const navigateToTransactionsWithQuadrant = useCallback((q: QuadrantFilter) => {
+    setTransactionsQuadrantFilter(q);
+    setActiveNavTab("transactions");
+  }, []);
+
+  // Cargar persistencia local en Modo Demo + limpiar versiones previas + leer workspace URL
+  useEffect(() => {
+    if (state.mode === "demo") {
+      try {
+        for (const legacyKey of LEGACY_DEMO_KEYS) {
+          window.localStorage.removeItem(legacyKey);
+        }
+        const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as FinanceStateSnapshot;
+          if (parsed?.workspaces?.length) {
+            setState(normalizeDemoSnapshot(parsed));
+          }
+        }
+      } catch {
+        // Ignore malformed storage
+      }
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const wsFromUrl = params.get("ws");
+    if (wsFromUrl && state.workspaces.some((w) => w.id === wsFromUrl)) {
+      setActiveWorkspaceIdState(wsFromUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (state.mode === "demo") {
+      try {
+        window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }, [state]);
+
+  const setActiveWorkspaceId = useCallback((id: string) => {
+    setActiveWorkspaceIdState(id);
+    const url = new URL(window.location.href);
+    url.searchParams.set("ws", id);
+    window.history.replaceState({}, "", url.toString());
+  }, []);
+
+  const activeWorkspace = useMemo(
+    () =>
+      state.workspaces.find((w) => w.id === activeWorkspaceId) ??
+      state.workspaces[0],
+    [state.workspaces, activeWorkspaceId]
+  );
+
+  const latestRatesMap = useMemo(() => {
+    if (state.exchangeRates.length === 0) return DEFAULT_FALLBACK_RATES;
+    return getLatestRatesMap(state.exchangeRates);
+  }, [state.exchangeRates]);
+
+  const currentFxRate = useMemo(() => {
+    return getLatestExchangeRate(
+      state.exchangeRates,
+      activeWorkspace?.tipo_dolar_referencia ?? "MEP"
+    );
+  }, [state.exchangeRates, activeWorkspace]);
+
+  const refreshLiveRates = useCallback(async () => {
+    setRatesLoading(true);
+    try {
+      const res = await fetch("/api/exchange-rates", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as { items?: ExchangeRate[] };
+      if (json.items && json.items.length > 0) {
+        setState((prev) => {
+          const today = getTodayIso();
+          const filtered = prev.exchangeRates.filter((r) => r.fecha !== today);
+          return {
+            ...prev,
+            exchangeRates: [...json.items!, ...filtered],
+          };
+        });
+      }
+    } finally {
+      setRatesLoading(false);
+    }
+  }, []);
+
+  const refreshInflationRates = useCallback(async () => {
+    setInflationLoading(true);
+    try {
+      const res = await fetch("/api/inflation", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as { items?: InflationRate[] };
+      if (json.items && json.items.length > 0) {
+        setState((prev) => {
+          const map = new Map(
+            prev.inflationRates.map((r) => [r.periodo, r.ipc_mensual_pct])
+          );
+          for (const item of json.items!) {
+            map.set(item.periodo, item.ipc_mensual_pct);
+          }
+          const merged: InflationRate[] = Array.from(map.entries())
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([periodo, ipc_mensual_pct]) => ({ periodo, ipc_mensual_pct }));
+
+          return {
+            ...prev,
+            inflationRates: merged,
+          };
+        });
+      }
+    } finally {
+      setInflationLoading(false);
+    }
+  }, []);
+
+  const upsertInflationRate = useCallback(
+    async (periodo: string, ipc_mensual_pct: number) => {
+      setState((prev) => {
+        const exists = prev.inflationRates.some((r) => r.periodo === periodo);
+        const nextRates = exists
+          ? prev.inflationRates.map((r) =>
+              r.periodo === periodo ? { ...r, ipc_mensual_pct } : r
+            )
+          : [...prev.inflationRates, { periodo, ipc_mensual_pct }].sort((a, b) =>
+              a.periodo.localeCompare(b.periodo)
+            );
+        return { ...prev, inflationRates: nextRates };
+      });
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("inflation_rates")
+          .upsert({ periodo, ipc_mensual_pct }, { onConflict: "periodo" });
+      }
+    },
+    [state.mode]
+  );
+
+  const budgetSummary = useMemo(
+    () =>
+      calculateUnifiedBudget({
+        workspace: activeWorkspace,
+        transactions: state.transactions,
+        plans: state.installmentPlans,
+        installments: state.installments,
+        cards: state.creditCards,
+        period: selectedPeriod,
+        displayCurrency,
+        currentFxRate,
+        statementOverrides: state.cardStatementOverrides,
+      }),
+    [
+      activeWorkspace,
+      state.transactions,
+      state.installmentPlans,
+      state.installments,
+      state.creditCards,
+      selectedPeriod,
+      displayCurrency,
+      currentFxRate,
+      state.cardStatementOverrides,
+    ]
+  );
+
+  const reimbursements = useMemo(
+    () =>
+      calculateCoupleReimbursements({
+        workspaceId: activeWorkspace.id,
+        members: state.members,
+        transactions: state.transactions,
+        plans: state.installmentPlans,
+        currentFxRate,
+      }),
+    [
+      activeWorkspace.id,
+      state.members,
+      state.transactions,
+      state.installmentPlans,
+      currentFxRate,
+    ]
+  );
+
+  const householdFund = useMemo(
+    () =>
+      calculateHouseholdFund({
+        workspaceId: activeWorkspace.id,
+        transactions: state.transactions,
+        goals: state.savingsGoals,
+        currentFxRate,
+      }),
+    [activeWorkspace.id, state.transactions, state.savingsGoals, currentFxRate]
+  );
+
+  const savingsSummary = useMemo(
+    () =>
+      calculateWorkspaceSavingsSummary({
+        workspace: activeWorkspace,
+        transactions: state.transactions,
+        goals: state.savingsGoals,
+        currentFxRate,
+        currentPeriod: selectedPeriod,
+        householdFund: activeWorkspace.tipo === "SHARED" ? householdFund : undefined,
+      }),
+    [
+      activeWorkspace,
+      state.transactions,
+      state.savingsGoals,
+      currentFxRate,
+      selectedPeriod,
+      householdFund,
+    ]
+  );
+
+  const cashWallet = useMemo(
+    () => calculateCashWalletBalance(state.transactions, activeWorkspace.id),
+    [state.transactions, activeWorkspace.id]
+  );
+
+  const futureCommitments = useMemo(
+    () =>
+      getFutureCardCommitments({
+        plans: state.installmentPlans,
+        installments: state.installments,
+        cards: state.creditCards,
+        workspaceId: activeWorkspace.id,
+        startPeriod: selectedPeriod,
+        monthsCount: 12,
+        currentFxRate,
+      }),
+    [
+      state.installmentPlans,
+      state.installments,
+      state.creditCards,
+      activeWorkspace.id,
+      selectedPeriod,
+      currentFxRate,
+    ]
+  );
+
+  const historicalUsdSeries = useMemo(
+    () =>
+      getHistoricalUsdSeries({
+        workspaceId: activeWorkspace.id,
+        transactions: state.transactions,
+        plans: state.installmentPlans,
+        installments: state.installments,
+        currentFxRate,
+      }),
+    [
+      activeWorkspace.id,
+      state.transactions,
+      state.installmentPlans,
+      state.installments,
+      currentFxRate,
+    ]
+  );
+
+  const clearAlertMessage = useCallback(() => setLastAlertMessage(null), []);
+
+  // =========================================================================
+  // MUTACIONES
+  // =========================================================================
+
+  const addRecurringTemplate = useCallback(
+    async (input: {
+      tipo: TransactionType;
+      descripcion: string;
+      monto: number;
+      moneda: Currency;
+      category_id: string | null;
+      metodo_pago: PaymentMethod;
+      es_necesario: boolean;
+      dia_habitual: number;
+      workspaceId?: string;
+    }) => {
+      const targetWsId = input.workspaceId ?? activeWorkspace.id;
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        const { data } = await sb!
+          .from("recurring_templates")
+          .insert({
+            workspace_id: targetWsId,
+            tipo: input.tipo,
+            descripcion: input.descripcion,
+            monto: input.monto,
+            moneda: input.moneda,
+            category_id: input.category_id,
+            metodo_pago: input.metodo_pago,
+            es_necesario: input.es_necesario,
+            dia_habitual: input.dia_habitual,
+            activo: true,
+          })
+          .select("*")
+          .single();
+        if (data) {
+          setState((prev) => ({
+            ...prev,
+            recurringTemplates: [...prev.recurringTemplates, data as RecurringTemplate],
+          }));
+        }
+        return;
+      }
+
+      const tpl: RecurringTemplate = {
+        id: `tpl-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: targetWsId,
+        tipo: input.tipo,
+        descripcion: input.descripcion,
+        monto: input.monto,
+        moneda: input.moneda,
+        category_id: input.category_id,
+        metodo_pago: input.metodo_pago,
+        es_necesario: input.es_necesario,
+        dia_habitual: Math.min(31, Math.max(1, Math.round(input.dia_habitual))),
+        activo: true,
+      };
+      setState((prev) => ({
+        ...prev,
+        recurringTemplates: [...prev.recurringTemplates, tpl],
+      }));
+    },
+    [state.mode, activeWorkspace.id]
+  );
+
+  const updateRecurringTemplate = useCallback(
+    async (templateId: string, patch: Partial<RecurringTemplate>) => {
+      setState((prev) => ({
+        ...prev,
+        recurringTemplates: prev.recurringTemplates.map((t) =>
+          t.id === templateId ? { ...t, ...patch } : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("recurring_templates").update(patch).eq("id", templateId);
+      }
+    },
+    [state.mode]
+  );
+
+  const deleteRecurringTemplate = useCallback(
+    async (templateId: string) => {
+      setState((prev) => ({
+        ...prev,
+        recurringTemplates: prev.recurringTemplates.filter((t) => t.id !== templateId),
+      }));
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("recurring_templates").delete().eq("id", templateId);
+      }
+    },
+    [state.mode]
+  );
+
+  const applyGoalBalanceUpdates = useCallback(
+    async (
+      updates: Array<{
+        goalId: string;
+        nextAsignado: number;
+        nextUsado?: number;
+        completada: boolean;
+      }>
+    ) => {
+      if (updates.length === 0) return;
+
+      setState((prev) => ({
+        ...prev,
+        savingsGoals: prev.savingsGoals.map((g) => {
+          const u = updates.find((x) => x.goalId === g.id);
+          if (!u) return g;
+          return {
+            ...g,
+            monto_asignado: u.nextAsignado,
+            monto_usado: u.nextUsado ?? (g.monto_usado ?? 0),
+            completada: u.completada,
+          };
+        }),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        if (sb) {
+          await Promise.all(
+            updates.map((u) => {
+              const payload: Record<string, unknown> = {
+                monto_asignado: u.nextAsignado,
+                completada: u.completada,
+              };
+              if (u.nextUsado !== undefined) {
+                payload.monto_usado = u.nextUsado;
+              }
+              return sb.from("savings_goals").update(payload).eq("id", u.goalId);
+            })
+          );
+        }
+      }
+    },
+    [state.mode]
+  );
+
+  const allocateSavingsForTransaction = useCallback(
+    async (params: {
+      workspaceId: string;
+      amount: number;
+      currency: Currency;
+      fxRate: number;
+      allocation?: AddTransactionInput["savingsAllocation"];
+    }) => {
+      const { workspaceId, amount, currency, fxRate, allocation } = params;
+      if (!allocation || allocation.mode === "UNASSIGNED") return;
+      const wsGoals = state.savingsGoals.filter(
+        (g) => g.workspace_id === workspaceId
+      );
+      if (wsGoals.length === 0) return;
+
+      const buildUpdatedEntry = (goal: SavingsGoal, delta: number) => {
+        const roundVal = (v: number) =>
+          goal.moneda === "USD" ? Number(v.toFixed(2)) : Math.round(v);
+        const nextAsignado = Math.max(0, roundVal(goal.monto_asignado + delta));
+        const completada =
+          goal.monto_objetivo !== null && goal.monto_objetivo > 0
+            ? nextAsignado >= goal.monto_objetivo
+            : goal.completada;
+        return {
+          goalId: goal.id,
+          nextAsignado,
+          completada,
+        };
+      };
+
+      if (allocation.mode === "AUTO_PCT") {
+        const slices = calculateProportionalDistribution({
+          amount,
+          currency,
+          goals: wsGoals,
+          fxRate,
+        });
+        const updates = slices
+          .map((slice) => {
+            const goal = wsGoals.find((g) => g.id === slice.goalId);
+            return goal ? buildUpdatedEntry(goal, slice.deltaInGoalCurrency) : null;
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null);
+        await applyGoalBalanceUpdates(updates);
+      } else if (allocation.mode === "SINGLE_GOAL" && allocation.goalId) {
+        const goal = wsGoals.find((g) => g.id === allocation.goalId);
+        if (!goal) return;
+        const delta = convertGoalCurrency(amount, currency, goal.moneda, fxRate);
+        if (delta > 0) {
+          await applyGoalBalanceUpdates([buildUpdatedEntry(goal, delta)]);
+        }
+      }
+    },
+    [state.savingsGoals, applyGoalBalanceUpdates]
+  );
+
+  const insertTransactionCore = useCallback(
+    async (input: AddTransactionInput): Promise<Transaction | null> => {
+      const targetWs =
+        (input.workspaceId
+          ? state.workspaces.find((w) => w.id === input.workspaceId)
+          : undefined) ?? activeWorkspace;
+
+      const ruleMatch = !input.category_id
+        ? applyKeywordRules(
+            input.descripcion,
+            state.keywordRules,
+            targetWs.id
+          )
+        : null;
+
+      const finalCategoryId = input.category_id ?? ruleMatch?.category_id ?? null;
+      const finalFijo = ruleMatch ? ruleMatch.es_fijo : input.es_fijo;
+      const finalNecesario = ruleMatch ? ruleMatch.es_necesario : input.es_necesario;
+
+      if (input.saveAsRecurring) {
+        const dayNum = Number(input.fecha.split("-")[2]) || 1;
+        await addRecurringTemplate({
+          workspaceId: targetWs.id,
+          tipo: input.tipo,
+          descripcion: input.descripcion,
+          monto: input.monto,
+          moneda: input.moneda,
+          category_id: finalCategoryId,
+          metodo_pago: input.metodo_pago,
+          es_necesario: finalNecesario,
+          dia_habitual: dayNum,
+        });
+      }
+
+      if (state.mode === "supabase") {
+        const {
+          savingsAllocation,
+          autoSaveFromIncome: _ignoredAutoSave,
+          ...txFields
+        } = input;
+        void _ignoredAutoSave;
+        const res = await createTransactionAction({
+          workspace_id: targetWs.id,
+          ...txFields,
+          category_id: finalCategoryId,
+          es_fijo: finalFijo,
+          es_necesario: finalNecesario,
+        });
+        if (res.ok && "transaction" in res && res.transaction) {
+          setState((prev) => ({
+            ...prev,
+            transactions: [res.transaction!, ...prev.transactions],
+          }));
+          if (res.transaction.tipo === "AHORRO" && savingsAllocation) {
+            await allocateSavingsForTransaction({
+              workspaceId: targetWs.id,
+              amount: res.transaction.monto,
+              currency: res.transaction.moneda,
+              fxRate: res.transaction.fx_rate_snapshot,
+              allocation: savingsAllocation,
+            });
+          }
+          return res.transaction;
+        }
+        return null;
+      }
+
+      const isShared = targetWs.tipo === "SHARED";
+      const origen = isShared ? (input.origen_fondos ?? "BOLSILLO_PERSONAL") : null;
+      const modo = isShared
+        ? origen === "BOLSILLO_PERSONAL"
+          ? (input.modo_reintegro ?? "DESDE_POZO")
+          : "NO_APLICA"
+        : "NO_APLICA";
+
+      const fx = getLatestExchangeRate(
+        state.exchangeRates,
+        targetWs.tipo_dolar_referencia,
+        input.fecha
+      );
+
+      const created: Transaction = {
+        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: targetWs.id,
+        created_by_user_id: state.currentUser.id,
+        paid_by_user_id: state.currentUser.id,
+        tipo: input.tipo,
+        descripcion: input.descripcion,
+        monto: input.monto,
+        moneda: input.moneda,
+        fx_rate_snapshot: fx,
+        es_fijo: finalFijo,
+        es_necesario: finalNecesario,
+        category_id: finalCategoryId,
+        metodo_pago: input.metodo_pago,
+        fecha: input.fecha,
+        periodo_presupuestario:
+          input.periodo_presupuestario ?? input.fecha.slice(0, 7),
+        estado: input.estado ?? "CONFIRMADO",
+        origen_fondos: origen,
+        modo_reintegro: modo,
+        estado_reintegro:
+          isShared && input.tipo === "EGRESO" && origen === "BOLSILLO_PERSONAL"
+            ? "PENDIENTE"
+            : "NO_APLICA",
+        linked_transaction_id: null,
+      };
+
+      setState((prev) => {
+        const nextTxs = [created, ...prev.transactions];
+        if (created.tipo === "EGRESO" && !created.es_necesario) {
+          const effPeriod =
+            created.periodo_presupuestario ?? created.fecha.slice(0, 7);
+          const nextBudget = calculateUnifiedBudget({
+            workspace: targetWs,
+            transactions: nextTxs,
+            plans: prev.installmentPlans,
+            installments: prev.installments,
+            cards: prev.creditCards,
+            period: effPeriod,
+            displayCurrency,
+            currentFxRate: fx,
+            statementOverrides: prev.cardStatementOverrides,
+          });
+          if (nextBudget.alertaEvitables80) {
+            const pct = Math.round(
+              (nextBudget.evitablesGastado / Math.max(1, nextBudget.evitablesTope)) *
+                100
+            );
+            setLastAlertMessage(
+              `Alerta: Tus gastos evitables en ${targetWs.nombre} llegaron al ${pct}% del presupuesto del mes.`
+            );
+          }
+        }
+        return { ...prev, transactions: nextTxs };
+      });
+
+      if (created.tipo === "AHORRO" && input.savingsAllocation) {
+        await allocateSavingsForTransaction({
+          workspaceId: targetWs.id,
+          amount: created.monto,
+          currency: created.moneda,
+          fxRate: fx,
+          allocation: input.savingsAllocation,
+        });
+      }
+
+      return created;
+    },
+    [
+      state,
+      activeWorkspace,
+      displayCurrency,
+      addRecurringTemplate,
+      allocateSavingsForTransaction,
+    ]
+  );
+
+  const addTransaction = useCallback(
+    async (input: AddTransactionInput): Promise<Transaction | null> => {
+      const created = await insertTransactionCore(input);
+      if (
+        created &&
+        created.tipo === "INGRESO" &&
+        input.autoSaveFromIncome?.enabled &&
+        input.autoSaveFromIncome.pct > 0
+      ) {
+        const pct = input.autoSaveFromIncome.pct;
+        const saveAmount =
+          created.moneda === "USD"
+            ? Number(((created.monto * pct) / 100).toFixed(2))
+            : Math.round((created.monto * pct) / 100);
+        if (saveAmount > 0) {
+          const savingsCatId =
+            state.categories.find((c) => /ahorro/i.test(c.nombre))?.id ?? null;
+          await insertTransactionCore({
+            workspaceId: created.workspace_id,
+            tipo: "AHORRO",
+            descripcion: `Ahorro automático (${pct}% de ${created.descripcion})`,
+            monto: saveAmount,
+            moneda: created.moneda,
+            es_fijo: true,
+            es_necesario: true,
+            category_id: savingsCatId,
+            metodo_pago: created.metodo_pago,
+            fecha: created.fecha,
+            periodo_presupuestario:
+              created.periodo_presupuestario ?? created.fecha.slice(0, 7),
+            saveAsRecurring: false,
+            estado: "CONFIRMADO",
+            savingsAllocation: {
+              mode: input.autoSaveFromIncome.allocationMode ?? "UNASSIGNED",
+              goalId: input.autoSaveFromIncome.goalId,
+            },
+          });
+        }
+      }
+      return created;
+    },
+    [insertTransactionCore, state.categories]
+  );
+
+  const confirmRecurringTemplateForPeriod = useCallback(
+    async (params: {
+      templateId: string;
+      period: string;
+      customMonto?: number;
+      updateBaseAmount?: boolean;
+      autoSavePct?: number;
+      autoSaveAllocMode?: "AUTO_PCT" | "UNASSIGNED";
+    }) => {
+      const tpl = state.recurringTemplates.find((t) => t.id === params.templateId);
+      if (!tpl) return;
+
+      const finalMonto =
+        params.customMonto && params.customMonto > 0 ? params.customMonto : tpl.monto;
+
+      if (params.updateBaseAmount && finalMonto !== tpl.monto) {
+        await updateRecurringTemplate(tpl.id, { monto: finalMonto });
+      }
+
+      const day = String(Math.min(28, Math.max(1, tpl.dia_habitual))).padStart(2, "0");
+      await addTransaction({
+        workspaceId: tpl.workspace_id,
+        tipo: tpl.tipo,
+        descripcion: tpl.descripcion,
+        monto: finalMonto,
+        moneda: tpl.moneda,
+        es_fijo: true,
+        es_necesario: tpl.es_necesario,
+        category_id: tpl.category_id,
+        metodo_pago: tpl.metodo_pago,
+        fecha: `${params.period}-${day}`,
+        periodo_presupuestario: params.period,
+        estado: "CONFIRMADO",
+        autoSaveFromIncome:
+          tpl.tipo === "INGRESO" && params.autoSavePct && params.autoSavePct > 0
+            ? {
+                enabled: true,
+                pct: params.autoSavePct,
+                allocationMode: params.autoSaveAllocMode ?? "UNASSIGNED",
+              }
+            : undefined,
+      });
+    },
+    [state.recurringTemplates, updateRecurringTemplate, addTransaction]
+  );
+
+  const toggleTransactionNecesario = useCallback(
+    async (txId: string) => {
+      const target = state.transactions.find((t) => t.id === txId);
+      if (!target) return;
+      const nextVal = !target.es_necesario;
+
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId ? { ...t, es_necesario: nextVal } : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("transactions")
+          .update({ es_necesario: nextVal })
+          .eq("id", txId);
+      }
+    },
+    [state.transactions, state.mode]
+  );
+
+  const deleteTransaction = useCallback(
+    async (txId: string) => {
+      const target = state.transactions.find((t) => t.id === txId);
+      const linkedId = target?.linked_transaction_id;
+
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter(
+          (t) => t.id !== txId && t.id !== linkedId
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("transactions").delete().eq("id", txId);
+        if (linkedId) {
+          await sb?.from("transactions").delete().eq("id", linkedId);
+        }
+      }
+    },
+    [state.transactions, state.mode]
+  );
+
+  const confirmPendingTransaction = useCallback(
+    async (txId: string, newMonto?: number) => {
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId
+            ? {
+                ...t,
+                estado: "CONFIRMADO",
+                monto: newMonto && newMonto > 0 ? newMonto : t.monto,
+              }
+            : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        await confirmPendingTransactionAction(txId, newMonto);
+      }
+    },
+    [state.mode]
+  );
+
+  const createSharedContribution = useCallback(
+    async (params: { monto: number; moneda: Currency; descripcion?: string }) => {
+      const personalWs = state.workspaces.find((w) => w.tipo === "PERSONAL");
+      const sharedWs = state.workspaces.find((w) => w.tipo === "SHARED");
+      if (!personalWs || !sharedWs) return;
+
+      if (state.mode === "supabase") {
+        const res = await createSharedContributionAction({
+          personalWorkspaceId: personalWs.id,
+          sharedWorkspaceId: sharedWs.id,
+          monto: params.monto,
+          moneda: params.moneda,
+          descripcion: params.descripcion,
+        });
+        if (res.ok && "personalTx" in res && res.personalTx && res.sharedTx) {
+          setState((prev) => ({
+            ...prev,
+            transactions: [
+              res.sharedTx as Transaction,
+              res.personalTx as Transaction,
+              ...prev.transactions,
+            ],
+          }));
+        }
+        return;
+      }
+
+      const today = getTodayIso();
+      const fx = getLatestExchangeRate(
+        state.exchangeRates,
+        sharedWs.tipo_dolar_referencia,
+        today
+      );
+      const personalId = `tx-${crypto.randomUUID().slice(0, 8)}`;
+      const sharedId = `tx-${crypto.randomUUID().slice(0, 8)}`;
+
+      const personalTx: Transaction = {
+        id: personalId,
+        workspace_id: personalWs.id,
+        created_by_user_id: state.currentUser.id,
+        paid_by_user_id: state.currentUser.id,
+        tipo: "EGRESO",
+        descripcion: params.descripcion || `Aporte a ${sharedWs.nombre}`,
+        monto: params.monto,
+        moneda: params.moneda,
+        fx_rate_snapshot: fx,
+        es_fijo: true,
+        es_necesario: true,
+        category_id: "cat-aporte",
+        metodo_pago: "TRANSFERENCIA",
+        fecha: today,
+        periodo_presupuestario: today.slice(0, 7),
+        estado: "CONFIRMADO",
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+        linked_transaction_id: sharedId,
+      };
+
+      const sharedTx: Transaction = {
+        id: sharedId,
+        workspace_id: sharedWs.id,
+        created_by_user_id: state.currentUser.id,
+        paid_by_user_id: state.currentUser.id,
+        tipo: "INGRESO",
+        descripcion: `Aporte de ${state.currentUser.nombre}`,
+        monto: params.monto,
+        moneda: params.moneda,
+        fx_rate_snapshot: fx,
+        es_fijo: true,
+        es_necesario: true,
+        category_id: "cat-aporte",
+        metodo_pago: "TRANSFERENCIA",
+        fecha: today,
+        periodo_presupuestario: today.slice(0, 7),
+        estado: "CONFIRMADO",
+        origen_fondos: "POZO_COMUN",
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+        linked_transaction_id: personalId,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        transactions: [sharedTx, personalTx, ...prev.transactions],
+      }));
+    },
+    [state]
+  );
+
+  const reconcileCashWallet = useCallback(
+    async (actualPhysicalArs: number, workspaceId?: string) => {
+      const targetWs =
+        (workspaceId
+          ? state.workspaces.find((w) => w.id === workspaceId)
+          : undefined) ?? activeWorkspace;
+      const theoretical =
+        targetWs.id === activeWorkspace.id
+          ? cashWallet.saldoTeoricoArs
+          : calculateCashWalletBalance(state.transactions, targetWs.id)
+              .saldoTeoricoArs;
+
+      const adj = buildCashReconciliationAdjustment({
+        theoreticalArs: theoretical,
+        actualPhysicalArs,
+      });
+
+      if (!adj.needsAdjustment) {
+        return { adjusted: false, differenceArs: 0 };
+      }
+
+      if (state.mode === "supabase") {
+        const res = await reconcileCashWalletAction({
+          workspaceId: targetWs.id,
+          actualPhysicalArs,
+        });
+        if (res.ok && "transaction" in res && res.transaction) {
+          setState((prev) => ({
+            ...prev,
+            transactions: [res.transaction!, ...prev.transactions],
+          }));
+        }
+        return { adjusted: true, differenceArs: adj.differenceArs };
+      }
+
+      const today = getTodayIso();
+      const fx = getLatestExchangeRate(
+        state.exchangeRates,
+        targetWs.tipo_dolar_referencia,
+        today
+      );
+      const tx: Transaction = {
+        id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: targetWs.id,
+        created_by_user_id: state.currentUser.id,
+        paid_by_user_id: state.currentUser.id,
+        tipo: adj.tipo,
+        descripcion: adj.descripcion,
+        monto: adj.monto,
+        moneda: "ARS",
+        fx_rate_snapshot: fx,
+        es_fijo: false,
+        es_necesario: false,
+        category_id: null,
+        metodo_pago: "EFECTIVO",
+        fecha: today,
+        periodo_presupuestario: today.slice(0, 7),
+        estado: "CONFIRMADO",
+        origen_fondos: targetWs.tipo === "SHARED" ? "BOLSILLO_PERSONAL" : null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+        linked_transaction_id: null,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        transactions: [tx, ...prev.transactions],
+      }));
+
+      return { adjusted: true, differenceArs: adj.differenceArs };
+    },
+    [cashWallet.saldoTeoricoArs, state, activeWorkspace]
+  );
+
+  const addCreditCard = useCallback(
+    async (input: {
+      nombre: string;
+      dia_cierre_habitual: number;
+      dia_vencimiento_habitual: number;
+    }) => {
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        const { data } = await sb!
+          .from("credit_cards")
+          .insert({
+            workspace_id: activeWorkspace.id,
+            owner_user_id: state.currentUser.id,
+            ...input,
+          })
+          .select("*")
+          .single();
+        if (data) {
+          setState((prev) => ({
+            ...prev,
+            creditCards: [...prev.creditCards, data as CreditCard],
+          }));
+        }
+        return;
+      }
+
+      const card: CreditCard = {
+        id: `card-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: activeWorkspace.id,
+        owner_user_id: state.currentUser.id,
+        ...input,
+      };
+      setState((prev) => ({
+        ...prev,
+        creditCards: [...prev.creditCards, card],
+      }));
+    },
+    [state.mode, state.currentUser.id, activeWorkspace.id]
+  );
+
+  const updateCreditCard = useCallback(
+    async (
+      cardId: string,
+      patch: Partial<
+        Pick<
+          CreditCard,
+          "nombre" | "dia_cierre_habitual" | "dia_vencimiento_habitual"
+        >
+      >
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        creditCards: prev.creditCards.map((c) =>
+          c.id === cardId ? { ...c, ...patch } : c
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("credit_cards").update(patch).eq("id", cardId);
+      }
+    },
+    [state.mode]
+  );
+
+  const deleteCreditCard = useCallback(
+    async (cardId: string) => {
+      const removedPlanIds = new Set(
+        state.installmentPlans
+          .filter((p) => p.card_id === cardId)
+          .map((p) => p.id)
+      );
+      setState((prev) => ({
+        ...prev,
+        creditCards: prev.creditCards.filter((c) => c.id !== cardId),
+        installmentPlans: prev.installmentPlans.filter(
+          (p) => p.card_id !== cardId
+        ),
+        installments: prev.installments.filter(
+          (i) => !removedPlanIds.has(i.plan_id)
+        ),
+        cardStatementOverrides: prev.cardStatementOverrides.filter(
+          (o) => o.card_id !== cardId
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("credit_cards").delete().eq("id", cardId);
+      }
+    },
+    [state.mode, state.installmentPlans]
+  );
+
+  const upsertCardStatementOverride = useCallback(
+    async (input: {
+      card_id: string;
+      periodo: string;
+      fecha_cierre_real: string | null;
+      fecha_vencimiento_real: string | null;
+      impuestos_resumen_ars: number;
+    }) => {
+      const existing = state.cardStatementOverrides.find(
+        (o) =>
+          o.workspace_id === activeWorkspace.id &&
+          o.card_id === input.card_id &&
+          o.periodo === input.periodo
+      );
+
+      if (existing) {
+        const updated: CardStatementOverride = {
+          ...existing,
+          ...input,
+        };
+        setState((prev) => ({
+          ...prev,
+          cardStatementOverrides: prev.cardStatementOverrides.map((o) =>
+            o.id === existing.id ? updated : o
+          ),
+        }));
+      } else {
+        const created: CardStatementOverride = {
+          id: `ov-${crypto.randomUUID().slice(0, 8)}`,
+          workspace_id: activeWorkspace.id,
+          ...input,
+        };
+        setState((prev) => ({
+          ...prev,
+          cardStatementOverrides: [...prev.cardStatementOverrides, created],
+        }));
+      }
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("card_statement_overrides").upsert(
+          {
+            workspace_id: activeWorkspace.id,
+            ...input,
+          },
+          { onConflict: "card_id,periodo" }
+        );
+      }
+    },
+    [state.mode, state.cardStatementOverrides, activeWorkspace.id]
+  );
+
+  const importReconciledStatementItems = useCallback(
+    async (params: {
+      cardId?: string;
+      period: string;
+      closingDate?: string | null;
+      dueDate?: string | null;
+      newLines: ReconciledStatementLine[];
+      taxLines: ReconciledStatementLine[];
+    }) => {
+      let importedCount = 0;
+      const activeNewLines = params.newLines.filter((l) => l.status === "NEW");
+      const activeTaxes = params.taxLines.filter(
+        (l) => l.status === "TAX_FEE" && l.includeTaxInCardOverride
+      );
+
+      // Calcular impuestos netos (EGRESO positivos menos TAX_CREDIT/INGRESO como Cr.rg 5617)
+      const netTaxDeltaArs = activeTaxes.reduce(
+        (acc, t) => acc + (t.tipo === "INGRESO" ? -t.monto : t.monto),
+        0
+      );
+
+      if (state.mode === "supabase") {
+        for (const line of activeNewLines) {
+          if (
+            params.cardId &&
+            line.tipo === "EGRESO" &&
+            line.cantidadCuotas &&
+            line.cantidadCuotas > 1 &&
+            line.cuotaActual
+          ) {
+            const firstPeriod = addMonthsToPeriod(
+              params.period,
+              -(line.cuotaActual - 1)
+            );
+            await createInstallmentPlanAction({
+              workspace_id: activeWorkspace.id,
+              card_id: params.cardId,
+              descripcion: line.descripcion,
+              monto_total: Number((line.monto * line.cantidadCuotas).toFixed(2)),
+              moneda: line.moneda,
+              cantidad_cuotas: line.cantidadCuotas,
+              fecha_compra: line.fecha,
+              es_necesario: line.es_necesario,
+              category_id: line.category_id,
+              first_period_override: firstPeriod,
+              origen_fondos:
+                activeWorkspace.tipo === "SHARED" ? "BOLSILLO_PERSONAL" : null,
+              modo_reintegro:
+                activeWorkspace.tipo === "SHARED" ? "DESDE_POZO" : "NO_APLICA",
+            });
+          } else {
+            await addTransaction({
+              workspaceId: activeWorkspace.id,
+              tipo: line.tipo,
+              descripcion: line.descripcion,
+              monto: line.monto,
+              moneda: line.moneda,
+              es_fijo: line.es_fijo,
+              es_necesario: line.es_necesario,
+              category_id: line.category_id,
+              metodo_pago: line.metodo_pago,
+              fecha: line.fecha,
+              periodo_presupuestario: params.period,
+              estado: "CONFIRMADO",
+            });
+          }
+          importedCount += 1;
+        }
+      } else {
+        const createdTxs: Transaction[] = [];
+        const createdPlans: InstallmentPlan[] = [];
+        const createdInsts: Installment[] = [];
+        const isShared = activeWorkspace.tipo === "SHARED";
+
+        for (const line of activeNewLines) {
+          const fx = getLatestExchangeRate(
+            state.exchangeRates,
+            activeWorkspace.tipo_dolar_referencia,
+            line.fecha
+          );
+
+          if (
+            params.cardId &&
+            line.tipo === "EGRESO" &&
+            line.cantidadCuotas &&
+            line.cantidadCuotas > 1 &&
+            line.cuotaActual
+          ) {
+            const firstPeriod = addMonthsToPeriod(
+              params.period,
+              -(line.cuotaActual - 1)
+            );
+            const origen = isShared ? "BOLSILLO_PERSONAL" : null;
+            const plan: InstallmentPlan = {
+              id: `plan-${crypto.randomUUID().slice(0, 8)}`,
+              workspace_id: activeWorkspace.id,
+              card_id: params.cardId,
+              paid_by_user_id: state.currentUser.id,
+              descripcion: line.descripcion,
+              monto_total: Number((line.monto * line.cantidadCuotas).toFixed(2)),
+              moneda: line.moneda,
+              cantidad_cuotas: line.cantidadCuotas,
+              fecha_compra: line.fecha,
+              es_necesario: line.es_necesario,
+              category_id: line.category_id,
+              origen_fondos: origen,
+              modo_reintegro: isShared ? "DESDE_POZO" : "NO_APLICA",
+              estado_reintegro: isShared ? "PENDIENTE" : "NO_APLICA",
+            };
+            const generated = generateInstallments(plan, firstPeriod).map((inst) =>
+              inst.periodo_resumen < params.period
+                ? {
+                    ...inst,
+                    estado: "PAGADA" as const,
+                    fx_rate_snapshot: fx,
+                    paid_at: `${inst.periodo_resumen}-28T12:00:00Z`,
+                  }
+                : inst
+            );
+            createdPlans.push(plan);
+            createdInsts.push(...generated);
+          } else {
+            const origen = isShared ? "BOLSILLO_PERSONAL" : null;
+            createdTxs.push({
+              id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+              workspace_id: activeWorkspace.id,
+              created_by_user_id: state.currentUser.id,
+              paid_by_user_id: state.currentUser.id,
+              tipo: line.tipo,
+              descripcion: line.descripcion,
+              monto: line.monto,
+              moneda: line.moneda,
+              fx_rate_snapshot: fx,
+              es_fijo: line.es_fijo,
+              es_necesario: line.es_necesario,
+              category_id: line.category_id,
+              metodo_pago: line.metodo_pago,
+              fecha: line.fecha,
+              periodo_presupuestario: params.period,
+              estado: "CONFIRMADO",
+              origen_fondos: origen,
+              modo_reintegro:
+                isShared && line.tipo === "EGRESO" ? "DESDE_POZO" : "NO_APLICA",
+              estado_reintegro:
+                isShared && line.tipo === "EGRESO" ? "PENDIENTE" : "NO_APLICA",
+              linked_transaction_id: null,
+            });
+          }
+          importedCount += 1;
+        }
+
+        if (!params.cardId && activeTaxes.length > 0) {
+          for (const tax of activeTaxes) {
+            const fx = getLatestExchangeRate(
+              state.exchangeRates,
+              activeWorkspace.tipo_dolar_referencia,
+              tax.fecha
+            );
+            createdTxs.push({
+              id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+              workspace_id: activeWorkspace.id,
+              created_by_user_id: state.currentUser.id,
+              paid_by_user_id: state.currentUser.id,
+              tipo: tax.tipo,
+              descripcion: tax.descripcion,
+              monto: tax.monto,
+              moneda: tax.moneda,
+              fx_rate_snapshot: fx,
+              es_fijo: true,
+              es_necesario: true,
+              category_id: null,
+              metodo_pago: tax.metodo_pago,
+              fecha: tax.fecha,
+              periodo_presupuestario: params.period,
+              estado: "CONFIRMADO",
+              origen_fondos: null,
+              modo_reintegro: "NO_APLICA",
+              estado_reintegro: "NO_APLICA",
+              linked_transaction_id: null,
+            });
+            importedCount += 1;
+          }
+        }
+
+        setState((prev) => ({
+          ...prev,
+          transactions: [...createdTxs, ...prev.transactions],
+          installmentPlans: [...createdPlans, ...prev.installmentPlans],
+          installments: [...prev.installments, ...createdInsts],
+        }));
+      }
+
+      if (
+        params.cardId &&
+        (activeTaxes.length > 0 || params.closingDate || params.dueDate)
+      ) {
+        const existing = state.cardStatementOverrides.find(
+          (o) =>
+            o.workspace_id === activeWorkspace.id &&
+            o.card_id === params.cardId &&
+            o.periodo === params.period
+        );
+        await upsertCardStatementOverride({
+          card_id: params.cardId,
+          periodo: params.period,
+          fecha_cierre_real:
+            params.closingDate ?? existing?.fecha_cierre_real ?? null,
+          fecha_vencimiento_real:
+            params.dueDate ?? existing?.fecha_vencimiento_real ?? null,
+          impuestos_resumen_ars: Math.max(
+            0,
+            (existing?.impuestos_resumen_ars ?? 0) + Math.round(netTaxDeltaArs)
+          ),
+        });
+      }
+
+      return {
+        importedCount,
+        taxAddedArs: Math.round(Math.max(0, netTaxDeltaArs)),
+      };
+    },
+    [
+      state.mode,
+      state.exchangeRates,
+      state.currentUser.id,
+      state.cardStatementOverrides,
+      activeWorkspace,
+      addTransaction,
+      upsertCardStatementOverride,
+    ]
+  );
+
+  const addInstallmentPlan = useCallback(
+    async (input: AddInstallmentPlanInput) => {
+      if (state.mode === "supabase") {
+        const res = await createInstallmentPlanAction({
+          workspace_id: activeWorkspace.id,
+          ...input,
+        });
+        if (res.ok && "plan" in res && res.plan && res.installments) {
+          setState((prev) => ({
+            ...prev,
+            installmentPlans: [res.plan!, ...prev.installmentPlans],
+            installments: [...prev.installments, ...res.installments!],
+          }));
+        }
+        return;
+      }
+
+      const card = state.creditCards.find((c) => c.id === input.card_id);
+      const firstPeriod =
+        input.first_period_override ||
+        suggestFirstStatementPeriod(
+          input.fecha_compra,
+          card?.dia_cierre_habitual ?? 20
+        );
+
+      const isShared = activeWorkspace.tipo === "SHARED";
+      const origen = isShared ? (input.origen_fondos ?? "BOLSILLO_PERSONAL") : null;
+      const modo = isShared
+        ? origen === "BOLSILLO_PERSONAL"
+          ? (input.modo_reintegro ?? "DESDE_POZO")
+          : "NO_APLICA"
+        : "NO_APLICA";
+
+      const plan: InstallmentPlan = {
+        id: `plan-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: activeWorkspace.id,
+        card_id: input.card_id,
+        paid_by_user_id: state.currentUser.id,
+        descripcion: input.descripcion,
+        monto_total: input.monto_total,
+        moneda: input.moneda,
+        cantidad_cuotas: input.cantidad_cuotas,
+        fecha_compra: input.fecha_compra,
+        es_necesario: input.es_necesario,
+        category_id: input.category_id,
+        origen_fondos: origen,
+        modo_reintegro: modo,
+        estado_reintegro:
+          isShared && origen === "BOLSILLO_PERSONAL" ? "PENDIENTE" : "NO_APLICA",
+      };
+
+      const createdInsts = generateInstallments(plan, firstPeriod);
+      setState((prev) => ({
+        ...prev,
+        installmentPlans: [plan, ...prev.installmentPlans],
+        installments: [...prev.installments, ...createdInsts],
+      }));
+    },
+    [state.mode, state.creditCards, state.currentUser.id, activeWorkspace]
+  );
+
+  const markStatementPaid = useCallback(
+    async (cardId: string, period: string) => {
+      const sealedRate = getLatestExchangeRate(
+        state.exchangeRates,
+        activeWorkspace.tipo_dolar_referencia,
+        getTodayIso()
+      );
+      const planIds = new Set(
+        state.installmentPlans
+          .filter((p) => p.workspace_id === activeWorkspace.id && p.card_id === cardId)
+          .map((p) => p.id)
+      );
+
+      setState((prev) => ({
+        ...prev,
+        installments: prev.installments.map((inst) =>
+          planIds.has(inst.plan_id) &&
+          inst.periodo_resumen === period &&
+          inst.estado === "PENDIENTE"
+            ? {
+                ...inst,
+                estado: "PAGADA",
+                fx_rate_snapshot: sealedRate,
+                paid_at: new Date().toISOString(),
+              }
+            : inst
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        await markStatementPaidAction({
+          workspaceId: activeWorkspace.id,
+          cardId,
+          period,
+          dolarTipo: activeWorkspace.tipo_dolar_referencia,
+        });
+      }
+    },
+    [state.mode, state.exchangeRates, state.installmentPlans, activeWorkspace]
+  );
+
+  const settleReimbursements = useCallback(async () => {
+    const txSet = new Set(reimbursements.pendingTransactionIds);
+    const planSet = new Set(reimbursements.pendingPlanIds);
+
+    setState((prev) => ({
+      ...prev,
+      transactions: prev.transactions.map((t) =>
+        txSet.has(t.id) ? { ...t, estado_reintegro: "REINTEGRADO" } : t
+      ),
+      installmentPlans: prev.installmentPlans.map((p) =>
+        planSet.has(p.id) ? { ...p, estado_reintegro: "REINTEGRADO" } : p
+      ),
+    }));
+
+    if (state.mode === "supabase") {
+      await settleReimbursementsAction({
+        workspaceId: activeWorkspace.id,
+        transactionIds: reimbursements.pendingTransactionIds,
+        planIds: reimbursements.pendingPlanIds,
+      });
+    }
+  }, [state.mode, reimbursements, activeWorkspace.id]);
+
+  const addSavingsGoal = useCallback(
+    async (input: {
+      nombre: string;
+      tipo_meta?: SavingsGoalType;
+      monto_objetivo: number | null;
+      monto_asignado: number;
+      moneda: Currency;
+      porcentaje_asignacion?: number;
+      icono?: string;
+      color?: string;
+    }) => {
+      const tipoMeta = input.tipo_meta ?? "OBJETIVO_FIJO";
+      const pct = input.porcentaje_asignacion ?? 0;
+      const icono = input.icono ?? "piggy-bank";
+      const color = input.color ?? "#10b981";
+      const completada =
+        input.monto_objetivo !== null &&
+        input.monto_objetivo > 0 &&
+        input.monto_asignado >= input.monto_objetivo;
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        const { data } = await sb!
+          .from("savings_goals")
+          .insert({
+            workspace_id: activeWorkspace.id,
+            nombre: input.nombre,
+            tipo_meta: tipoMeta,
+            monto_objetivo: input.monto_objetivo,
+            monto_asignado: input.monto_asignado,
+            monto_usado: 0,
+            moneda: input.moneda,
+            porcentaje_asignacion: pct,
+            icono,
+            color,
+            completada,
+          })
+          .select("*")
+          .single();
+        if (data) {
+          setState((prev) => ({
+            ...prev,
+            savingsGoals: [...prev.savingsGoals, data as SavingsGoal],
+          }));
+        }
+        return;
+      }
+
+      const goal: SavingsGoal = {
+        id: `goal-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: activeWorkspace.id,
+        nombre: input.nombre,
+        tipo_meta: tipoMeta,
+        monto_objetivo: input.monto_objetivo,
+        monto_asignado: input.monto_asignado,
+        monto_usado: 0,
+        moneda: input.moneda,
+        porcentaje_asignacion: pct,
+        icono,
+        color,
+        completada,
+      };
+      setState((prev) => ({
+        ...prev,
+        savingsGoals: [...prev.savingsGoals, goal],
+      }));
+    },
+    [state.mode, activeWorkspace.id]
+  );
+
+  const updateSavingsGoal = useCallback(
+    async (
+      goalId: string,
+      patch: Partial<
+        Pick<
+          SavingsGoal,
+          | "nombre"
+          | "tipo_meta"
+          | "monto_objetivo"
+          | "moneda"
+          | "porcentaje_asignacion"
+          | "icono"
+          | "color"
+          | "completada"
+        >
+      >
+    ) => {
+      const target = state.savingsGoals.find((g) => g.id === goalId);
+      if (!target) return;
+      const merged = { ...target, ...patch };
+      const completada =
+        patch.completada !== undefined
+          ? patch.completada
+          : merged.monto_objetivo !== null &&
+              merged.monto_objetivo > 0 &&
+              merged.monto_asignado >= merged.monto_objetivo;
+
+      setState((prev) => ({
+        ...prev,
+        savingsGoals: prev.savingsGoals.map((g) =>
+          g.id === goalId ? { ...g, ...patch, completada } : g
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("savings_goals")
+          .update({ ...patch, completada })
+          .eq("id", goalId);
+      }
+    },
+    [state.mode, state.savingsGoals]
+  );
+
+  const deleteSavingsGoal = useCallback(
+    async (goalId: string) => {
+      setState((prev) => ({
+        ...prev,
+        savingsGoals: prev.savingsGoals.filter((g) => g.id !== goalId),
+      }));
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("savings_goals").delete().eq("id", goalId);
+      }
+    },
+    [state.mode]
+  );
+
+  const allocateToSavingsGoal = useCallback(
+    async (goalId: string, delta: number) => {
+      const target = state.savingsGoals.find((g) => g.id === goalId);
+      if (!target) return;
+      const rawNext = target.monto_asignado + delta;
+      const nextAssigned = Math.max(
+        0,
+        target.moneda === "USD" ? Number(rawNext.toFixed(2)) : Math.round(rawNext)
+      );
+      const completada =
+        target.monto_objetivo !== null && target.monto_objetivo > 0
+          ? nextAssigned >= target.monto_objetivo
+          : target.completada;
+
+      await applyGoalBalanceUpdates([
+        { goalId, nextAsignado: nextAssigned, completada },
+      ]);
+    },
+    [state.savingsGoals, applyGoalBalanceUpdates]
+  );
+
+  const withdrawFromSavingsGoal = useCallback(
+    async (
+      goalId: string,
+      amount: number,
+      mode: "USE" | "RELEASE",
+      markCompleted?: boolean
+    ) => {
+      const target = state.savingsGoals.find((g) => g.id === goalId);
+      if (!target || !Number.isFinite(amount) || amount <= 0) return;
+      const actual = Math.min(amount, target.monto_asignado);
+      const roundVal = (v: number) =>
+        target.moneda === "USD" ? Number(v.toFixed(2)) : Math.round(v);
+      const nextAssigned = Math.max(0, roundVal(target.monto_asignado - actual));
+      const nextUsado =
+        mode === "USE"
+          ? Math.max(0, roundVal((target.monto_usado ?? 0) + actual))
+          : target.monto_usado ?? 0;
+      const completada = markCompleted ?? target.completada;
+
+      await applyGoalBalanceUpdates([
+        { goalId, nextAsignado: nextAssigned, nextUsado, completada },
+      ]);
+    },
+    [state.savingsGoals, applyGoalBalanceUpdates]
+  );
+
+  const transferBetweenSavingsGoals = useCallback(
+    async (
+      fromGoalId: string,
+      toGoalId: string,
+      amountInFromCurrency: number
+    ) => {
+      if (
+        fromGoalId === toGoalId ||
+        !Number.isFinite(amountInFromCurrency) ||
+        amountInFromCurrency <= 0
+      ) {
+        return;
+      }
+      const fromGoal = state.savingsGoals.find((g) => g.id === fromGoalId);
+      const toGoal = state.savingsGoals.find((g) => g.id === toGoalId);
+      if (!fromGoal || !toGoal) return;
+
+      const actualFrom = Math.min(amountInFromCurrency, fromGoal.monto_asignado);
+      if (actualFrom <= 0) return;
+
+      const creditTo = convertGoalCurrency(
+        actualFrom,
+        fromGoal.moneda,
+        toGoal.moneda,
+        currentFxRate
+      );
+
+      const roundFor = (val: number, cur: Currency) =>
+        cur === "USD" ? Number(val.toFixed(2)) : Math.round(val);
+
+      const nextFromAssigned = Math.max(
+        0,
+        roundFor(fromGoal.monto_asignado - actualFrom, fromGoal.moneda)
+      );
+      const nextToAssigned = Math.max(
+        0,
+        roundFor(toGoal.monto_asignado + creditTo, toGoal.moneda)
+      );
+
+      const fromCompleted =
+        fromGoal.monto_objetivo !== null && fromGoal.monto_objetivo > 0
+          ? nextFromAssigned >= fromGoal.monto_objetivo
+          : fromGoal.completada;
+      const toCompleted =
+        toGoal.monto_objetivo !== null && toGoal.monto_objetivo > 0
+          ? nextToAssigned >= toGoal.monto_objetivo
+          : toGoal.completada;
+
+      await applyGoalBalanceUpdates([
+        { goalId: fromGoal.id, nextAsignado: nextFromAssigned, completada: fromCompleted },
+        { goalId: toGoal.id, nextAsignado: nextToAssigned, completada: toCompleted },
+      ]);
+    },
+    [state.savingsGoals, currentFxRate, applyGoalBalanceUpdates]
+  );
+
+  const distributeSavingsByPercentages = useCallback(
+    async (amount: number, currency: Currency) => {
+      const wsGoals = state.savingsGoals.filter(
+        (g) => g.workspace_id === activeWorkspace.id
+      );
+      const slices = calculateProportionalDistribution({
+        amount,
+        currency,
+        goals: wsGoals,
+        fxRate: currentFxRate,
+      });
+      if (slices.length === 0) return [];
+
+      const updates = slices
+        .map((slice) => {
+          const goal = wsGoals.find((g) => g.id === slice.goalId);
+          if (!goal) return null;
+          const nextAssigned =
+            goal.moneda === "USD"
+              ? Number((goal.monto_asignado + slice.deltaInGoalCurrency).toFixed(2))
+              : Math.round(goal.monto_asignado + slice.deltaInGoalCurrency);
+          const completada =
+            goal.monto_objetivo !== null && goal.monto_objetivo > 0
+              ? nextAssigned >= goal.monto_objetivo
+              : goal.completada;
+          return {
+            goalId: goal.id,
+            nextAsignado: nextAssigned,
+            completada,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      await applyGoalBalanceUpdates(updates);
+      return slices;
+    },
+    [state.savingsGoals, activeWorkspace.id, currentFxRate, applyGoalBalanceUpdates]
+  );
+
+  const allocateSavingsManually = useCallback(
+    async (
+      entries: Array<{ goalId: string; amountInGoalCurrency: number }>
+    ) => {
+      const updates = entries
+        .filter(
+          (e) =>
+            Number.isFinite(e.amountInGoalCurrency) && e.amountInGoalCurrency > 0
+        )
+        .map((e) => {
+          const goal = state.savingsGoals.find((g) => g.id === e.goalId);
+          if (!goal) return null;
+          const rawNext = goal.monto_asignado + e.amountInGoalCurrency;
+          const nextAsignado = Math.max(
+            0,
+            goal.moneda === "USD" ? Number(rawNext.toFixed(2)) : Math.round(rawNext)
+          );
+          const completada =
+            goal.monto_objetivo !== null && goal.monto_objetivo > 0
+              ? nextAsignado >= goal.monto_objetivo
+              : goal.completada;
+          return { goalId: goal.id, nextAsignado, completada };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      if (updates.length === 0) return 0;
+      await applyGoalBalanceUpdates(updates);
+      return updates.length;
+    },
+    [state.savingsGoals, applyGoalBalanceUpdates]
+  );
+
+  const updateWorkspaceConfig = useCallback(
+    async (patch: Partial<Workspace>) => {
+      setState((prev) => ({
+        ...prev,
+        workspaces: prev.workspaces.map((w) =>
+          w.id === activeWorkspace.id ? { ...w, ...patch } : w
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("workspaces").update(patch).eq("id", activeWorkspace.id);
+      }
+    },
+    [state.mode, activeWorkspace.id]
+  );
+
+  const updateMemberContributionPct = useCallback(
+    async (memberId: string, pct: number) => {
+      setState((prev) => ({
+        ...prev,
+        members: prev.members.map((m) =>
+          m.id === memberId ? { ...m, porcentaje_aporte: pct } : m
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("workspace_members")
+          .update({ porcentaje_aporte: pct })
+          .eq("id", memberId);
+      }
+    },
+    [state.mode]
+  );
+
+  const updateProfileTelegramId = useCallback(
+    async (telegramChatId: string) => {
+      const clean = telegramChatId.trim() || null;
+      setState((prev) => ({
+        ...prev,
+        currentUser: { ...prev.currentUser, telegram_chat_id: clean },
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("profiles")
+          .update({ telegram_chat_id: clean })
+          .eq("id", state.currentUser.id);
+      }
+    },
+    [state.mode, state.currentUser.id]
+  );
+
+  const addKeywordRule = useCallback(
+    async (input: {
+      palabra_clave: string;
+      category_id: string;
+      es_fijo: boolean;
+      es_necesario: boolean;
+    }) => {
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        const { data } = await sb!
+          .from("keyword_rules")
+          .insert({
+            workspace_id: activeWorkspace.id,
+            ...input,
+          })
+          .select("*")
+          .single();
+        if (data) {
+          setState((prev) => ({
+            ...prev,
+            keywordRules: [...prev.keywordRules, data as KeywordRule],
+          }));
+        }
+        return;
+      }
+
+      const rule: KeywordRule = {
+        id: `rule-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: activeWorkspace.id,
+        ...input,
+      };
+      setState((prev) => ({
+        ...prev,
+        keywordRules: [...prev.keywordRules, rule],
+      }));
+    },
+    [state.mode, activeWorkspace.id]
+  );
+
+  const deleteKeywordRule = useCallback(
+    async (ruleId: string) => {
+      setState((prev) => ({
+        ...prev,
+        keywordRules: prev.keywordRules.filter((r) => r.id !== ruleId),
+      }));
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("keyword_rules").delete().eq("id", ruleId);
+      }
+    },
+    [state.mode]
+  );
+
+  const resetDemoData = useCallback(() => {
+    if (state.mode !== "demo") return;
+    window.localStorage.removeItem(DEMO_STORAGE_KEY);
+    const fresh = buildDemoStateSnapshot();
+    setState(fresh);
+    setActiveWorkspaceId(fresh.workspaces[0].id);
+    setLastAlertMessage(null);
+  }, [state.mode, setActiveWorkspaceId]);
+
+  const value: FinanceContextValue = {
+    state,
+    activeWorkspace,
+    activeWorkspaceId: activeWorkspace.id,
+    setActiveWorkspaceId,
+    selectedPeriod,
+    setSelectedPeriod,
+    displayCurrency,
+    setDisplayCurrency,
+    theme,
+    toggleTheme,
+    activeNavTab,
+    setActiveNavTab,
+    transactionsQuadrantFilter,
+    setTransactionsQuadrantFilter,
+    navigateToTransactionsWithQuadrant,
+    reconcileModalOpen,
+    reconcileInitialSource,
+    openReconcileModal,
+    closeReconcileModal,
+    beltTighteningMode,
+    setBeltTighteningMode,
+    latestRatesMap,
+    currentFxRate,
+    ratesLoading,
+    refreshLiveRates,
+    inflationLoading,
+    refreshInflationRates,
+    upsertInflationRate,
+    budgetSummary,
+    reimbursements,
+    householdFund,
+    savingsSummary,
+    cashWallet,
+    futureCommitments,
+    historicalUsdSeries,
+    lastAlertMessage,
+    clearAlertMessage,
+    addTransaction,
+    toggleTransactionNecesario,
+    deleteTransaction,
+    confirmPendingTransaction,
+    createSharedContribution,
+    reconcileCashWallet,
+    addCreditCard,
+    updateCreditCard,
+    deleteCreditCard,
+    upsertCardStatementOverride,
+    addInstallmentPlan,
+    markStatementPaid,
+    addRecurringTemplate,
+    updateRecurringTemplate,
+    deleteRecurringTemplate,
+    confirmRecurringTemplateForPeriod,
+    importReconciledStatementItems,
+    settleReimbursements,
+    addSavingsGoal,
+    updateSavingsGoal,
+    deleteSavingsGoal,
+    allocateToSavingsGoal,
+    withdrawFromSavingsGoal,
+    transferBetweenSavingsGoals,
+    distributeSavingsByPercentages,
+    allocateSavingsManually,
+    updateWorkspaceConfig,
+    updateMemberContributionPct,
+    updateProfileTelegramId,
+    addKeywordRule,
+    deleteKeywordRule,
+    resetDemoData,
+  };
+
+  return (
+    <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>
+  );
+}
+
+export function useFinance() {
+  const ctx = useContext(FinanceContext);
+  if (!ctx) {
+    throw new Error("useFinance debe usarse dentro de FinanceProvider");
+  }
+  return ctx;
+}

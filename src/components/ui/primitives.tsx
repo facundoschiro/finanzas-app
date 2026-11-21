@@ -1,0 +1,168 @@
+"use client";
+
+import React, { useEffect } from "react";
+import { X } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export function Card({
+  className,
+  children,
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "rounded-2xl border border-[#e2dfd6] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.03)] dark:border-[#1f2735] dark:bg-[#11161f] dark:shadow-none",
+        className
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function CardHeader({
+  className,
+  children,
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return <div className={cn("px-5 pt-5 pb-2", className)}>{children}</div>;
+}
+
+export function CardContent({
+  className,
+  children,
+}: {
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return <div className={cn("px-5 pb-5", className)}>{children}</div>;
+}
+
+export function Badge({
+  variant = "default",
+  className,
+  children,
+}: {
+  variant?: "default" | "success" | "warning" | "danger" | "info" | "indigo";
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const styles: Record<string, string> = {
+    default:
+      "bg-[#eceae3] text-[#49505b] border-[#e2dfd6] dark:bg-[#171d29] dark:text-[#9ca3af] dark:border-[#2a3446]",
+    success:
+      "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70",
+    warning:
+      "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70",
+    danger:
+      "bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/70",
+    info:
+      "bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70",
+    indigo:
+      "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70",
+  };
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+        styles[variant],
+        className
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  subtitle,
+  maxWidthClass = "sm:max-w-lg",
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  maxWidthClass?: string;
+  children: React.ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0a0d12]/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className={cn(
+          "max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-[#e2dfd6] bg-white p-5 shadow-2xl sm:rounded-2xl sm:p-6 dark:border-[#1f2735] dark:bg-[#11161f]",
+          maxWidthClass
+        )}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="mb-4 flex items-start justify-between gap-4 border-b border-[#e2dfd6] pb-3 dark:border-[#1f2735]">
+          <div>
+            <h3 className="text-lg font-bold tracking-tight text-[#111318] dark:text-[#f3f4f6]">
+              {title}
+            </h3>
+            {subtitle && (
+              <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                {subtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="rounded-lg p-1.5 text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function ProgressBar({
+  value,
+  max,
+  colorClass = "bg-emerald-500",
+}: {
+  value: number;
+  max: number;
+  colorClass?: string;
+}) {
+  const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
+  return (
+    <div className="h-2 w-full overflow-hidden rounded-full bg-[#eceae3] dark:bg-[#1f2735]">
+      <div
+        className={cn("h-full rounded-full transition-all duration-300", colorClass)}
+        style={{ width: `${pct}%` }}
+      />
+    </div>
+  );
+}

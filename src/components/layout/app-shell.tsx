@@ -1,0 +1,476 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  ArrowRightLeft,
+  Banknote,
+  Bot,
+  CreditCard,
+  Download,
+  FileText,
+  Home,
+  LayoutDashboard,
+  ListOrdered,
+  Moon,
+  PiggyBank,
+  Plus,
+  RefreshCw,
+  Settings,
+  Sun,
+  TrendingUp,
+  User,
+  X,
+} from "lucide-react";
+import { KpiAndChartsSection } from "@/components/dashboard/kpi-and-charts";
+import { PersonalSavingsCard } from "@/components/dashboard/personal-savings-card";
+import { SharedCouplePanel } from "@/components/dashboard/shared-couple-panel";
+import {
+  CashArqueoModal,
+  QuickTransactionModal,
+  SharedContributionModal,
+} from "@/components/modals/quick-modals";
+import { StatementReconcilerModal } from "@/components/modals/statement-reconciler-modal";
+import { Badge } from "@/components/ui/primitives";
+import { CardsView } from "@/components/views/cards-view";
+import { HistoryView } from "@/components/views/history-view";
+import { SavingsView } from "@/components/views/savings-view";
+import { SettingsView } from "@/components/views/settings-view";
+import { TelegramAiView } from "@/components/views/telegram-ai-view";
+import { TransactionsView } from "@/components/views/transactions-view";
+import { useFinance, type NavTab } from "@/context/finance-context";
+import { generateTransactionsCsv } from "@/lib/finance/export-csv";
+import { generateFinancialRadiographyMarkdown } from "@/lib/finance/export-markdown";
+import { formatMoney } from "@/lib/utils";
+
+function triggerDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function AppShell() {
+  const {
+    state,
+    activeWorkspace,
+    setActiveWorkspaceId,
+    selectedPeriod,
+    setSelectedPeriod,
+    displayCurrency,
+    setDisplayCurrency,
+    theme,
+    toggleTheme,
+    activeNavTab,
+    setActiveNavTab,
+    latestRatesMap,
+    ratesLoading,
+    refreshLiveRates,
+    budgetSummary,
+    futureCommitments,
+    cashWallet,
+    householdFund,
+    reimbursements,
+    lastAlertMessage,
+    clearAlertMessage,
+  } = useFinance();
+
+  const tab = activeNavTab;
+  const setTab = setActiveNavTab;
+  const [txModalOpen, setTxModalOpen] = useState(false);
+  const [aporteModalOpen, setAporteModalOpen] = useState(false);
+  const [arqueoModalOpen, setArqueoModalOpen] = useState(false);
+
+  const navItems: Array<{
+    id: NavTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: "dashboard", label: "Panorama", icon: LayoutDashboard },
+    { id: "savings", label: "Ahorros", icon: PiggyBank },
+    { id: "history", label: "Histórico", icon: TrendingUp },
+    { id: "transactions", label: "Movimientos", icon: ListOrdered },
+    { id: "cards", label: "Tarjetas", icon: CreditCard },
+    { id: "telegram", label: "Bot & IA", icon: Bot },
+    { id: "settings", label: "Ajustes", icon: Settings },
+  ];
+
+  const handleExportMarkdown = () => {
+    const md = generateFinancialRadiographyMarkdown({
+      workspace: activeWorkspace,
+      summary: budgetSummary,
+      futureCommitments,
+      cashWallet,
+      householdFund:
+        activeWorkspace.tipo === "SHARED" ? householdFund : undefined,
+      reimbursements:
+        activeWorkspace.tipo === "SHARED" ? reimbursements : undefined,
+      goals: state.savingsGoals.filter((g) => g.workspace_id === activeWorkspace.id),
+    });
+    triggerDownload(
+      `radiografia-financiera-${selectedPeriod}.md`,
+      md,
+      "text/markdown"
+    );
+  };
+
+  const handleExportCsv = () => {
+    const csv = generateTransactionsCsv({
+      transactions: state.transactions.filter(
+        (t) => t.workspace_id === activeWorkspace.id
+      ),
+      installmentItems: budgetSummary.gastosDelMes,
+      categories: state.categories,
+      period: selectedPeriod,
+    });
+    triggerDownload(
+      `movimientos-${activeWorkspace.tipo.toLowerCase()}-${selectedPeriod}.csv`,
+      csv,
+      "text/csv"
+    );
+  };
+
+  const partnerNames = state.members
+    .filter((m) => m.workspace_id === activeWorkspace.id)
+    .map((m) => m.profile?.nombre)
+    .filter(Boolean)
+    .join(" & ");
+
+  return (
+    <div className="min-h-screen bg-[#f5f4f0] pb-20 text-[#111318] lg:flex lg:pb-0 dark:bg-[#0a0d12] dark:text-[#f3f4f6]">
+      {/* SIDEBAR DESKTOP */}
+      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#e2dfd6] lg:bg-white dark:lg:border-[#1f2735] dark:lg:bg-[#11161f]">
+        <div className="border-b border-[#e2dfd6] px-5 py-4 dark:border-[#1f2735]">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#1f2735]/10 bg-[#111318] text-xs font-bold tracking-tight text-emerald-400 dark:border-emerald-500/20 dark:bg-[#171d29]">
+              BF
+            </div>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-bold tracking-tight text-[#111318] dark:text-[#f3f4f6]">
+                Bitácora Financiera
+              </h1>
+              <p className="flex items-center gap-1.5 truncate text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                <span
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    state.mode === "demo" ? "bg-amber-500" : "bg-emerald-500"
+                  }`}
+                />
+                {activeWorkspace.tipo === "SHARED" && partnerNames
+                  ? partnerNames
+                  : state.mode === "demo"
+                    ? "Demo interactiva"
+                    : "Conectado a Supabase"}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-3">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                  active
+                    ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                    : "text-[#49505b] hover:bg-[#f5f4f0] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* BILLETERA EFECTIVO, DÓLAR & MODO OSCURO EN SIDEBAR */}
+        <div className="space-y-2.5 border-t border-[#e2dfd6] p-4 dark:border-[#1f2735]">
+          <div className="rounded-xl border border-[#e2dfd6] bg-[#f5f4f0]/75 p-3 dark:border-[#1f2735] dark:bg-[#171d29]">
+            <div className="flex items-center justify-between text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
+              <span>Efectivo teórico</span>
+              <button
+                type="button"
+                onClick={() => setArqueoModalOpen(true)}
+                className="font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Arqueo
+              </button>
+            </div>
+            <p className="font-mono-num mt-1 text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              {formatMoney(cashWallet.saldoTeoricoArs, "ARS")}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#e2dfd6] bg-[#f5f4f0]/75 p-3 dark:border-[#1f2735] dark:bg-[#171d29]">
+            <div className="flex items-center justify-between text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
+              <span>Dólar {activeWorkspace.tipo_dolar_referencia}</span>
+              <button
+                type="button"
+                onClick={() => refreshLiveRates()}
+                className="text-emerald-700 transition hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300"
+                title="Actualizar cotización desde DolarApi"
+                aria-label="Actualizar cotización dólar"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${ratesLoading ? "animate-spin" : ""}`}
+                />
+              </button>
+            </div>
+            <p className="font-mono-num mt-1 text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              ${latestRatesMap[activeWorkspace.tipo_dolar_referencia].toLocaleString("es-AR")}
+            </p>
+            <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+              Blue ${latestRatesMap.BLUE.toLocaleString("es-AR")} / Of. $
+              {latestRatesMap.OFICIAL.toLocaleString("es-AR")}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+            className="flex w-full items-center justify-between rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3]/70 hover:text-[#111318] dark:border-[#1f2735] dark:bg-[#171d29] dark:text-[#9ca3af] dark:hover:bg-[#1f2735] dark:hover:text-[#f3f4f6]"
+          >
+            <span className="flex items-center gap-2">
+              {theme === "dark" ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-indigo-600" />
+              )}
+              {theme === "dark" ? "Modo claro" : "Modo oscuro"}
+            </span>
+            <span className="rounded-md border border-[#e2dfd6] px-1.5 py-0.5 text-[10px] font-medium dark:border-[#2a3446]">
+              {theme === "dark" ? "Oscuro" : "Claro"}
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      {/* CONTENIDO PRINCIPAL */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* HEADER CON SELECTOR DE WORKSPACE Y ACCIONES */}
+        <header className="sticky top-0 z-30 border-b border-[#e2dfd6] bg-[#f5f4f0]/90 px-4 py-3 backdrop-blur-md lg:px-6 dark:border-[#1f2735] dark:bg-[#0a0d12]/90">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* Selector de Workspace + período + moneda */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded-xl border border-[#e2dfd6] bg-[#eceae3]/75 p-0.5 dark:border-[#1f2735] dark:bg-[#11161f]">
+                {state.workspaces.map((ws) => {
+                  const isActive = ws.id === activeWorkspace.id;
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      onClick={() => setActiveWorkspaceId(ws.id)}
+                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                        isActive
+                          ? "border border-[#e2dfd6] bg-white text-[#111318] shadow-2xs dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                          : "text-[#49505b] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
+                      }`}
+                    >
+                      {ws.tipo === "SHARED" ? (
+                        <Home
+                          className={`h-3.5 w-3.5 ${
+                            isActive ? "text-indigo-600 dark:text-indigo-400" : ""
+                          }`}
+                        />
+                      ) : (
+                        <User
+                          className={`h-3.5 w-3.5 ${
+                            isActive ? "text-emerald-600 dark:text-emerald-400" : ""
+                          }`}
+                        />
+                      )}
+                      {ws.nombre}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <input
+                type="month"
+                aria-label="Período mensual"
+                value={selectedPeriod}
+                onChange={(e) => setSelectedPeriod(e.target.value)}
+                className="font-mono-num rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#111318] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#f3f4f6]"
+              />
+
+              <div className="flex rounded-xl border border-[#e2dfd6] bg-white p-0.5 text-xs font-semibold dark:border-[#1f2735] dark:bg-[#11161f]">
+                {(["ARS", "USD"] as const).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setDisplayCurrency(c)}
+                    className={`rounded-lg px-2.5 py-1 transition ${
+                      displayCurrency === c
+                        ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                        : "text-[#747b88] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Acciones rápidas + Switch Modo Oscuro */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => setTxModalOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl bg-[#111318] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
+              >
+                <Plus className="h-4 w-4" /> Movimiento
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAporteModalOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+              >
+                <ArrowRightLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Aportar Fondo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setArqueoModalOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3]/60 dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db] dark:hover:bg-[#171d29]"
+                title="Cuadrar efectivo físico en billetera"
+              >
+                <Banknote className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="hidden md:inline">Arqueo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                className="flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950"
+                title="Descargar Radiografía Markdown para analizar con Antigravity u otra IA"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Radiografía IA (.md)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="flex items-center gap-1 rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3]/60 dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db] dark:hover:bg-[#171d29]"
+                title="Exportar movimientos a CSV"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">CSV</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+                title={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+                className="flex items-center justify-center rounded-xl border border-[#e2dfd6] bg-white p-2 text-[#49505b] transition hover:bg-[#eceae3]/60 hover:text-[#111318] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db] dark:hover:bg-[#171d29]"
+              >
+                {theme === "dark" ? (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                ) : (
+                  <Moon className="h-4 w-4 text-indigo-600" />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* BANNER ALERTA 80% TIEMPO REAL */}
+        {lastAlertMessage && (
+          <div className="mx-4 mt-4 flex items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 lg:mx-6 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-200">
+            <span>{lastAlertMessage}</span>
+            <button
+              type="button"
+              onClick={clearAlertMessage}
+              className="rounded-lg p-1 hover:bg-rose-100 dark:hover:bg-rose-900/60"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* BANNER MODO DEMO */}
+        {state.mode === "demo" && tab === "dashboard" && (
+          <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-4 py-2.5 text-xs text-[#49505b] lg:mx-6 dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#9ca3af]">
+            <span>
+              <strong className="text-[#111318] dark:text-[#f3f4f6]">
+                Modo demo activo:
+              </strong>{" "}
+              podés cargar gastos, alternar entre tu espacio personal y el espacio compartido en pareja, o simular el bot de Telegram. Todo persiste en este navegador hasta que configures{" "}
+              <code className="font-mono text-[11px]">.env.local</code>.
+            </span>
+            <Badge variant="info">DolarApi en vivo lista</Badge>
+          </div>
+        )}
+
+        {/* VIEW ROUTER */}
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 lg:p-6">
+          {tab === "dashboard" && (
+            <>
+              <KpiAndChartsSection />
+              <PersonalSavingsCard />
+              <SharedCouplePanel />
+            </>
+          )}
+          {tab === "savings" && <SavingsView />}
+          {tab === "history" && <HistoryView />}
+          {tab === "transactions" && <TransactionsView />}
+          {tab === "cards" && <CardsView />}
+          {tab === "telegram" && <TelegramAiView />}
+          {tab === "settings" && <SettingsView />}
+        </main>
+      </div>
+
+      {/* BOTTOM NAVIGATION MOBILE */}
+      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-7 border-t border-[#e2dfd6] bg-white/95 py-1.5 backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[9px] font-semibold sm:text-[10px] ${
+                active
+                  ? "text-[#111318] dark:text-[#f3f4f6]"
+                  : "text-[#747b88] dark:text-[#6b7280]"
+              }`}
+            >
+              <Icon
+                className={`h-4 w-4 ${
+                  active ? "text-emerald-600 dark:text-emerald-400" : ""
+                }`}
+              />
+              <span className="max-w-full truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* MODALES */}
+      <QuickTransactionModal
+        open={txModalOpen}
+        onClose={() => setTxModalOpen(false)}
+      />
+      <SharedContributionModal
+        open={aporteModalOpen}
+        onClose={() => setAporteModalOpen(false)}
+      />
+      <CashArqueoModal
+        open={arqueoModalOpen}
+        onClose={() => setArqueoModalOpen(false)}
+      />
+      <StatementReconcilerModal />
+    </div>
+  );
+}

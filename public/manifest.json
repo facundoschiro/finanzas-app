@@ -1,0 +1,18 @@
+{
+  "name": "Finanzas Pareja & Hogar",
+  "short_name": "FinanzasCasa",
+  "description": "Gestión financiera personal y en pareja con presupuesto inverso, matriz 2x2, cuotas y fondo común.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
