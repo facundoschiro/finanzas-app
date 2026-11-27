@@ -5,15 +5,25 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   Banknote,
+  ChevronDown,
+  ChevronUp,
+  CreditCard as CardIcon,
   PiggyBank,
   PlusCircle,
   Sparkles,
 } from "lucide-react";
 import { Modal } from "@/components/ui/primitives";
-import { useFinance } from "@/context/finance-context";
+import { useFinance, type QuickTxPreset } from "@/context/finance-context";
 import { applyKeywordRules, calculateUnifiedBudget } from "@/lib/finance/budget";
+import { suggestFirstStatementPeriod } from "@/lib/finance/installments";
 import { calculateProportionalDistribution } from "@/lib/finance/savings";
-import { formatDualMoney, formatMoney, getTodayIso } from "@/lib/utils";
+import {
+  addMonthsToPeriod,
+  formatDualMoney,
+  formatMoney,
+  formatPeriodLong,
+  getTodayIso,
+} from "@/lib/utils";
 import type {
   Currency,
   FundOrigin,
@@ -25,12 +35,44 @@ import type {
 const fieldClass =
   "w-full rounded-xl border border-[#e2dfd6] bg-white px-3 py-2.5 text-sm text-[#111318] focus:border-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6] dark:focus:border-emerald-400";
 
+const PAYMENT_OPTIONS_BY_TYPE: Record<
+  TransactionType,
+  Array<{ value: PaymentMethod; label: string }>
+> = {
+  EGRESO: [
+    { value: "TRANSFERENCIA", label: "Transferencia" },
+    { value: "MERCADO_PAGO", label: "Mercado Pago" },
+    { value: "DEBITO", label: "Débito" },
+    { value: "EFECTIVO", label: "Efectivo (Billetera)" },
+    { value: "CREDITO", label: "Tarjeta de Crédito" },
+  ],
+  INGRESO: [
+    { value: "TRANSFERENCIA", label: "Transferencia / Banco" },
+    { value: "MERCADO_PAGO", label: "Mercado Pago" },
+    { value: "EFECTIVO", label: "Efectivo" },
+  ],
+  AHORRO: [
+    { value: "TRANSFERENCIA", label: "Transferencia / Banco" },
+    { value: "MERCADO_PAGO", label: "Mercado Pago" },
+    { value: "EFECTIVO", label: "Efectivo" },
+    { value: "OTRO", label: "Broker / Inversión" },
+  ],
+};
+
+const PLACEHOLDER_BY_TYPE: Record<TransactionType, string> = {
+  EGRESO: "Ej: Supermercado, Alquiler, Cena, Farmacia...",
+  INGRESO: "Ej: Sueldo, Freelance, Venta, Reintegro...",
+  AHORRO: "Ej: Compra USD MEP, Plazo fijo, Fondo jubilación...",
+};
+
 export function QuickTransactionModal({
   open,
   onClose,
+  initialPreset,
 }: {
   open: boolean;
   onClose: () => void;
+  initialPreset?: QuickTxPreset | null;
 }) {
   const {
     activeWorkspace,
@@ -38,8 +80,15 @@ export function QuickTransactionModal({
     currentFxRate,
     state,
     addTransaction,
+    addInstallmentPlan,
+    showSuccessToast,
   } = useFinance();
   const isShared = activeWorkspace.tipo === "SHARED";
+
+  const wsCards = useMemo(
+    () => state.creditCards.filter((c) => c.workspace_id === activeWorkspace.id),
+    [state.creditCards, activeWorkspace.id]
+  );
 
   const [tipo, setTipo] = useState<TransactionType>("EGRESO");
   const [descripcion, setDescripcion] = useState("");
@@ -52,12 +101,20 @@ export function QuickTransactionModal({
   const [fecha, setFecha] = useState(getTodayIso());
   const [periodoPresupuestario, setPeriodoPresupuestario] =
     useState(selectedPeriod);
+  const [customPeriodTouched, setCustomPeriodTouched] = useState(false);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [saveAsRecurring, setSaveAsRecurring] = useState(false);
   const [origenFondos, setOrigenFondos] = useState<FundOrigin>("BOLSILLO_PERSONAL");
   const [modoReintegro, setModoReintegro] =
     useState<ReimbursementMode>("DESDE_POZO");
   const [autoMatchedLabel, setAutoMatchedLabel] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Campos de tarjeta (cuando tipo === EGRESO && metodoPago === CREDITO)
+  const [selectedCardId, setSelectedCardId] = useState(wsCards[0]?.id ?? "");
+  const [cantidadCuotas, setCantidadCuotas] = useState("1");
+  const [cardFirstPeriod, setCardFirstPeriod] = useState(selectedPeriod);
+  const [cardPeriodTouched, setCardPeriodTouched] = useState(false);
 
   const activeWsGoals = useMemo(
     () =>
@@ -84,6 +141,20 @@ export function QuickTransactionModal({
 
   useEffect(() => {
     if (open) {
+      const nextTipo = initialPreset?.tipo ?? "EGRESO";
+      const nextMetodo = initialPreset?.metodoPago ?? "TRANSFERENCIA";
+      const validCardId =
+        initialPreset?.cardId && wsCards.some((c) => c.id === initialPreset.cardId)
+          ? initialPreset.cardId
+          : wsCards[0]?.id ?? "";
+
+      setTipo(nextTipo);
+      setMetodoPago(nextMetodo);
+      setSelectedCardId(validCardId);
+      setCantidadCuotas("1");
+      setCardPeriodTouched(false);
+      setCustomPeriodTouched(false);
+      setShowMoreOptions(false);
       setPeriodoPresupuestario(selectedPeriod);
       setAllocMode(hasWeightedGoals ? "AUTO_PCT" : "UNASSIGNED");
       setAutoSaveOnIncome(false);
@@ -95,11 +166,35 @@ export function QuickTransactionModal({
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, selectedPeriod]);
+  }, [open, selectedPeriod, initialPreset]);
+
+  useEffect(() => {
+    if (!wsCards.some((c) => c.id === selectedCardId)) {
+      setSelectedCardId(wsCards[0]?.id ?? "");
+    }
+  }, [wsCards, selectedCardId]);
+
+  const selectedCard = useMemo(
+    () => wsCards.find((c) => c.id === selectedCardId) ?? wsCards[0],
+    [wsCards, selectedCardId]
+  );
+
+  useEffect(() => {
+    if (selectedCard && !cardPeriodTouched) {
+      setCardFirstPeriod(
+        suggestFirstStatementPeriod(fecha, selectedCard.dia_cierre_habitual)
+      );
+    }
+  }, [fecha, selectedCard, cardPeriodTouched]);
 
   const effectiveAllocGoalId = activeWsGoals.some((g) => g.id === allocGoalId)
     ? allocGoalId
     : activeWsGoals[0]?.id ?? "";
+
+  const isCreditCardPurchase =
+    tipo === "EGRESO" && metodoPago === "CREDITO" && Boolean(selectedCard);
+
+  const cuotasNum = Math.max(1, Math.min(36, Math.floor(Number(cantidadCuotas) || 1)));
 
   const effectiveTargetPeriod =
     periodoPresupuestario || fecha.slice(0, 7) || selectedPeriod;
@@ -168,6 +263,24 @@ export function QuickTransactionModal({
     }
   }, [descripcion, categoryId, state.keywordRules, state.categories, activeWorkspace.id]);
 
+  const handleChangeTipo = (nextTipo: TransactionType) => {
+    setTipo(nextTipo);
+    const allowed = PAYMENT_OPTIONS_BY_TYPE[nextTipo];
+    if (!allowed.some((opt) => opt.value === metodoPago)) {
+      setMetodoPago(allowed[0].value);
+    }
+    if (nextTipo === "AHORRO") {
+      setAllocMode(hasWeightedGoals ? "AUTO_PCT" : "UNASSIGNED");
+    }
+  };
+
+  const handleChangeFecha = (nextFecha: string) => {
+    setFecha(nextFecha);
+    if (!customPeriodTouched && nextFecha.length >= 7) {
+      setPeriodoPresupuestario(nextFecha.slice(0, 7));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericMonto = Number(monto);
@@ -176,39 +289,83 @@ export function QuickTransactionModal({
     }
     setSaving(true);
     try {
-      await addTransaction({
-        tipo,
-        descripcion: descripcion.trim(),
-        monto: numericMonto,
-        moneda,
-        es_fijo: tipo === "EGRESO" ? saveAsRecurring || esFijo : true,
-        es_necesario: tipo === "EGRESO" ? esNecesario : true,
-        category_id: categoryId || null,
-        metodo_pago: metodoPago,
-        fecha,
-        periodo_presupuestario: periodoPresupuestario || fecha.slice(0, 7),
-        saveAsRecurring,
-        origen_fondos: isShared ? origenFondos : null,
-        modo_reintegro:
-          isShared && tipo === "EGRESO" && origenFondos === "BOLSILLO_PERSONAL"
-            ? modoReintegro
-            : "NO_APLICA",
-        savingsAllocation:
-          tipo === "AHORRO"
-            ? {
-                mode: allocMode,
-                goalId: allocMode === "SINGLE_GOAL" ? effectiveAllocGoalId : undefined,
-              }
-            : undefined,
-        autoSaveFromIncome:
-          tipo === "INGRESO" && autoSaveOnIncome && activeWorkspace.pct_ahorro > 0
-            ? {
-                enabled: true,
-                pct: activeWorkspace.pct_ahorro,
-                allocationMode: incomeSaveAllocMode,
-              }
-            : undefined,
-      });
+      if (isCreditCardPurchase && selectedCard) {
+        const targetFirst =
+          cardFirstPeriod ||
+          suggestFirstStatementPeriod(fecha, selectedCard.dia_cierre_habitual);
+        await addInstallmentPlan({
+          card_id: selectedCard.id,
+          descripcion: descripcion.trim(),
+          monto_total: numericMonto,
+          moneda,
+          cantidad_cuotas: cuotasNum,
+          fecha_compra: fecha,
+          es_necesario: esNecesario,
+          category_id: categoryId || null,
+          first_period_override: targetFirst,
+          origen_fondos: isShared ? origenFondos : null,
+          modo_reintegro:
+            isShared && origenFondos === "BOLSILLO_PERSONAL"
+              ? modoReintegro
+              : "NO_APLICA",
+        });
+
+        const perQuota =
+          moneda === "USD"
+            ? Number((numericMonto / cuotasNum).toFixed(2))
+            : Math.round(numericMonto / cuotasNum);
+
+        showSuccessToast({
+          message: `Guardado en ${selectedCard.nombre}: ${cuotasNum} cuota${cuotasNum > 1 ? "s" : ""} de ${formatMoney(perQuota, moneda)} desde ${formatPeriodLong(targetFirst)}.`,
+          actionLabel:
+            targetFirst !== selectedPeriod
+              ? `Ver ${formatPeriodLong(targetFirst)}`
+              : "Ver en Tarjetas",
+          actionPeriod: targetFirst !== selectedPeriod ? targetFirst : undefined,
+          actionTab: "cards",
+        });
+      } else {
+        await addTransaction({
+          tipo,
+          descripcion: descripcion.trim(),
+          monto: numericMonto,
+          moneda,
+          es_fijo: tipo === "EGRESO" ? saveAsRecurring || esFijo : true,
+          es_necesario: tipo === "EGRESO" ? esNecesario : true,
+          category_id: categoryId || null,
+          metodo_pago: metodoPago,
+          fecha,
+          periodo_presupuestario: periodoPresupuestario || fecha.slice(0, 7),
+          saveAsRecurring,
+          origen_fondos: isShared ? origenFondos : null,
+          modo_reintegro:
+            isShared && tipo === "EGRESO" && origenFondos === "BOLSILLO_PERSONAL"
+              ? modoReintegro
+              : "NO_APLICA",
+          savingsAllocation:
+            tipo === "AHORRO"
+              ? {
+                  mode: allocMode,
+                  goalId: allocMode === "SINGLE_GOAL" ? effectiveAllocGoalId : undefined,
+                }
+              : undefined,
+          autoSaveFromIncome:
+            tipo === "INGRESO" && autoSaveOnIncome && activeWorkspace.pct_ahorro > 0
+              ? {
+                  enabled: true,
+                  pct: activeWorkspace.pct_ahorro,
+                  allocationMode: incomeSaveAllocMode,
+                }
+              : undefined,
+        });
+
+        const labelTipo =
+          tipo === "INGRESO" ? "Ingreso" : tipo === "AHORRO" ? "Ahorro" : "Gasto";
+        showSuccessToast({
+          message: `${labelTipo} "${descripcion.trim()}" (${formatMoney(numericMonto, moneda)}) guardado en ${formatPeriodLong(effectiveTargetPeriod)}.`,
+        });
+      }
+
       setDescripcion("");
       setMonto("");
       setCategoryId("");
@@ -229,6 +386,13 @@ export function QuickTransactionModal({
     validAmountPreview > 0
       ? formatDualMoney(validAmountPreview, moneda, currentFxRate)
       : null;
+
+  const perQuotaPreview =
+    validAmountPreview > 0
+      ? moneda === "USD"
+        ? Number((validAmountPreview / cuotasNum).toFixed(2))
+        : Math.round(validAmountPreview / cuotasNum)
+      : 0;
 
   const autoSaveIncomeAmount =
     tipo === "INGRESO" && activeWorkspace.pct_ahorro > 0 && validAmountPreview > 0
@@ -281,6 +445,13 @@ export function QuickTransactionModal({
     !savingsExceedsFreeCash &&
     projectedAhorroTotal > targetPeriodBudget.ahorroObjetivo + 0.01;
 
+  const fechaDay = Number(fecha.split("-")[2]) || 1;
+  const nextMonthFromFecha = addMonthsToPeriod(fecha.slice(0, 7) || selectedPeriod, 1);
+  const showLateMonthIncomeHint =
+    tipo === "INGRESO" &&
+    fechaDay >= 25 &&
+    periodoPresupuestario !== nextMonthFromFecha;
+
   return (
     <Modal
       open={open}
@@ -294,12 +465,7 @@ export function QuickTransactionModal({
             <button
               key={t}
               type="button"
-              onClick={() => {
-                setTipo(t);
-                if (t === "AHORRO") {
-                  setAllocMode(hasWeightedGoals ? "AUTO_PCT" : "UNASSIGNED");
-                }
-              }}
+              onClick={() => handleChangeTipo(t)}
               className={`rounded-lg py-2 text-xs font-semibold transition ${
                 tipo === t
                   ? t === "INGRESO"
@@ -322,7 +488,7 @@ export function QuickTransactionModal({
           <input
             type="text"
             required
-            placeholder="Ej: Carnicería, Sueldo, Compra USD MEP, Café..."
+            placeholder={PLACEHOLDER_BY_TYPE[tipo]}
             value={descripcion}
             onChange={(e) => setDescripcion(e.target.value)}
             className={fieldClass}
@@ -337,7 +503,7 @@ export function QuickTransactionModal({
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-2">
             <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-              Monto
+              {isCreditCardPurchase && cuotasNum > 1 ? "Monto total de la compra" : "Monto"}
             </label>
             <input
               type="number"
@@ -370,40 +536,185 @@ export function QuickTransactionModal({
           </div>
         </div>
 
-        {tipo === "EGRESO" && (
-          <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]/60">
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-[#747b88] dark:text-[#9ca3af]">
-                Frecuencia
-              </span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEsFijo(true)}
-                  className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                    esFijo
-                      ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
-                      : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#9ca3af]"
-                  }`}
-                >
-                  Fijo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEsFijo(false)}
-                  className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                    !esFijo
-                      ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
-                      : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#9ca3af]"
-                  }`}
-                >
-                  Variable
-                </button>
-              </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+              Categoría
+            </label>
+            <select
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              className={fieldClass}
+            >
+              <option value="">Auto (reglas) / General</option>
+              {visibleCategories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+              {tipo === "INGRESO"
+                ? "Dónde ingresó"
+                : tipo === "AHORRO"
+                  ? "Dónde lo guardás"
+                  : "Medio de pago"}
+            </label>
+            <select
+              value={metodoPago}
+              onChange={(e) => setMetodoPago(e.target.value as PaymentMethod)}
+              className={fieldClass}
+            >
+              {PAYMENT_OPTIONS_BY_TYPE[tipo].map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* DETALLES DE COMPRA CON TARJETA (1 PAGO O CUOTAS) */}
+        {tipo === "EGRESO" && metodoPago === "CREDITO" && (
+          <div className="space-y-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-800/70 dark:bg-indigo-950/30">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-950 dark:text-indigo-200">
+              <CardIcon className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              Detalles de compra con tarjeta
             </div>
-            <div>
+
+            {wsCards.length === 0 ? (
+              <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                No tenés tarjetas creadas en este espacio. Podés guardarlo igual como gasto suelto o crear tu tarjeta en la pestaña <strong>Tarjetas</strong>.
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                      Tarjeta
+                    </label>
+                    <select
+                      value={selectedCardId}
+                      onChange={(e) => {
+                        setSelectedCardId(e.target.value);
+                        setCardPeriodTouched(false);
+                      }}
+                      className={fieldClass}
+                    >
+                      {wsCards.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre} (cierra {c.dia_cierre_habitual})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                      Cuotas
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      {[1, 3, 6, 12].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setCantidadCuotas(String(n))}
+                          className={`rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                            cuotasNum === n
+                              ? "bg-indigo-600 text-white"
+                              : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#d1d5db]"
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min="1"
+                        max="36"
+                        value={cantidadCuotas}
+                        onChange={(e) => setCantidadCuotas(e.target.value)}
+                        aria-label="Cantidad de cuotas"
+                        className="font-mono-num w-14 rounded-lg border border-[#e2dfd6] bg-white px-2 py-2 text-center text-xs font-bold text-[#111318] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#f3f4f6]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200/80 bg-white/80 px-2.5 py-2 text-[11px] dark:border-indigo-800/60 dark:bg-[#11161f]/80">
+                  <div>
+                    <span className="text-[#49505b] dark:text-[#d1d5db]">
+                      Cierra el {selectedCard?.dia_cierre_habitual ?? 20} → entra en{" "}
+                      <strong className="text-indigo-700 dark:text-indigo-300">
+                        {formatPeriodLong(cardFirstPeriod)}
+                      </strong>
+                    </span>
+                    {validAmountPreview > 0 && (
+                      <p className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                        {cuotasNum === 1
+                          ? `1 pago de ${formatMoney(perQuotaPreview, moneda)}`
+                          : `${cuotasNum} cuotas de ${formatMoney(perQuotaPreview, moneda)}`}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                      1° resumen:
+                    </span>
+                    <input
+                      type="month"
+                      value={cardFirstPeriod}
+                      onChange={(e) => {
+                        setCardFirstPeriod(e.target.value);
+                        setCardPeriodTouched(true);
+                      }}
+                      className="font-mono-num rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-bold text-indigo-950 dark:border-indigo-800 dark:bg-[#171d29] dark:text-indigo-200"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {tipo === "EGRESO" && (
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 sm:grid-cols-2 dark:border-[#1f2735] dark:bg-[#171d29]/60">
+            {(!isCreditCardPurchase || cuotasNum === 1) && (
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold text-[#747b88] dark:text-[#9ca3af]">
+                  ¿Es fijo o variable?
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEsFijo(true)}
+                    className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                      esFijo
+                        ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                        : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#9ca3af]"
+                    }`}
+                  >
+                    Fijo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEsFijo(false)}
+                    className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                      !esFijo
+                        ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                        : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#9ca3af]"
+                    }`}
+                  >
+                    Variable
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className={isCreditCardPurchase && cuotasNum > 1 ? "sm:col-span-2" : ""}>
               <span className="mb-1.5 block text-xs font-semibold text-[#747b88] dark:text-[#9ca3af]">
-                Prioridad
+                ¿Necesario o evitable?
               </span>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
@@ -433,78 +744,95 @@ export function QuickTransactionModal({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-              Categoría
-            </label>
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className={fieldClass}
-            >
-              <option value="">Auto (reglas) / General</option>
-              {visibleCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nombre}
-                </option>
-              ))}
-            </select>
+        {/* FECHA ÚNICA + MÁS OPCIONES */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="min-w-[160px] flex-1">
+              <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                Fecha
+              </label>
+              <input
+                type="date"
+                value={fecha}
+                onChange={(e) => handleChangeFecha(e.target.value)}
+                className={`${fieldClass} font-mono-num`}
+              />
+            </div>
+            {!isCreditCardPurchase && (
+              <button
+                type="button"
+                onClick={() => setShowMoreOptions(!showMoreOptions)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-3 py-2.5 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+              >
+                {showMoreOptions ? (
+                  <>
+                    <ChevronUp className="h-3.5 w-3.5" /> Menos opciones
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="h-3.5 w-3.5" /> Más opciones
+                  </>
+                )}
+              </button>
+            )}
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-              Medio de pago
-            </label>
-            <select
-              value={metodoPago}
-              onChange={(e) => setMetodoPago(e.target.value as PaymentMethod)}
-              className={fieldClass}
-            >
-              <option value="TRANSFERENCIA">Transferencia</option>
-              <option value="MERCADO_PAGO">Mercado Pago</option>
-              <option value="DEBITO">Débito</option>
-              <option value="EFECTIVO">Efectivo (Billetera)</option>
-              <option value="CREDITO">Tarjeta (1 pago)</option>
-            </select>
-          </div>
-        </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-              Fecha real
-            </label>
-            <input
-              type="date"
-              value={fecha}
-              onChange={(e) => setFecha(e.target.value)}
-              className={`${fieldClass} font-mono-num`}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-              Mes al que imputa
-            </label>
-            <input
-              type="month"
-              value={periodoPresupuestario}
-              onChange={(e) => setPeriodoPresupuestario(e.target.value)}
-              className={`${fieldClass} font-mono-num`}
-              title="Ej: si cobrás el 29/11 para vivir diciembre, imputalo a Diciembre"
-            />
-          </div>
-        </div>
+          {!isCreditCardPurchase && periodoPresupuestario !== fecha.slice(0, 7) && (
+            <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+              Se imputará al presupuesto de{" "}
+              <strong>{formatPeriodLong(periodoPresupuestario)}</strong>.
+            </p>
+          )}
 
-        <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-3 py-2.5 text-xs dark:border-[#1f2735] dark:bg-[#171d29]">
-          <input
-            type="checkbox"
-            checked={saveAsRecurring}
-            onChange={(e) => setSaveAsRecurring(e.target.checked)}
-          />
-          <span className="font-medium text-[#111318] dark:text-[#f3f4f6]">
-            Repetir todos los meses (guardar en Plantillas Fijas para confirmar con 1 clic)
-          </span>
-        </label>
+          {showLateMonthIncomeHint && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/30 dark:text-emerald-200">
+              <span>
+                ¿Este ingreso de fin de mes es para vivir{" "}
+                <strong>{formatPeriodLong(nextMonthFromFecha)}</strong>?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPeriodoPresupuestario(nextMonthFromFecha);
+                  setCustomPeriodTouched(true);
+                }}
+                className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700"
+              >
+                Imputar a {formatPeriodLong(nextMonthFromFecha)}
+              </button>
+            </div>
+          )}
+
+          {showMoreOptions && !isCreditCardPurchase && (
+            <div className="space-y-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                  Imputar al presupuesto de otro mes (opcional)
+                </label>
+                <input
+                  type="month"
+                  value={periodoPresupuestario}
+                  onChange={(e) => {
+                    setPeriodoPresupuestario(e.target.value);
+                    setCustomPeriodTouched(true);
+                  }}
+                  className={`${fieldClass} font-mono-num`}
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={saveAsRecurring}
+                  onChange={(e) => setSaveAsRecurring(e.target.checked)}
+                />
+                <span className="font-medium text-[#111318] dark:text-[#f3f4f6]">
+                  Repetir todos los meses (guardar en Plantillas Fijas)
+                </span>
+              </label>
+            </div>
+          )}
+        </div>
 
         {isShared && tipo === "EGRESO" && (
           <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-800/70 dark:bg-indigo-950/30">
@@ -749,7 +1077,15 @@ export function QuickTransactionModal({
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#111318] py-3 text-sm font-semibold text-white transition hover:bg-[#252a34] disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
         >
           <PlusCircle className="h-4 w-4" />
-          {saving ? "Guardando..." : "Guardar movimiento"}
+          {saving
+            ? "Guardando..."
+            : isCreditCardPurchase
+              ? "Guardar compra en tarjeta"
+              : tipo === "INGRESO"
+                ? "Guardar ingreso"
+                : tipo === "AHORRO"
+                  ? "Guardar ahorro"
+                  : "Guardar gasto"}
         </button>
       </form>
     </Modal>

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildDemoStateSnapshot } from "../src/lib/demo-data";
+import {
+  buildCleanStateSnapshot,
+  buildDemoStateSnapshot,
+} from "../src/lib/demo-data";
 import {
   buildCashReconciliationAdjustment,
   calculateCashWalletBalance,
@@ -22,6 +25,11 @@ import {
   suggestFirstStatementPeriod,
 } from "../src/lib/finance/installments";
 import { parsePdfStatementText } from "../src/lib/finance/pdf-statement-parser";
+import {
+  parseCsvTextToRows,
+  parseRowsWithColumnMapping,
+  parseSpreadsheetStatement,
+} from "../src/lib/finance/spreadsheet-statement-parser";
 import {
   calculateProportionalDistribution,
   calculateWorkspaceSavingsSummary,
@@ -849,4 +857,230 @@ test("Sobre-ahorro por encima del ingreso deja margen negativo transparente", ()
 
   assert.equal(summary.saldoDisponibleParaGastar, -500);
   assert.equal(summary.saldoSinReservaAhorro, -500);
+});
+
+test("Capa 1A: Parser Excel Santander Últimos consumos (sin cierre) extrae consumos ARS/USD, cuotas, pagos y devoluciones", () => {
+  const rows: string[][] = [
+    ["Últimos consumos"],
+    ["Tarjeta Visa Crédito terminada en 0000"],
+    [],
+    ["Fecha de cierre", "Fecha de vencimiento"],
+    ["26/11/2026", "04/12/2026"],
+    ["Consumido hasta el momento", ""],
+    ["$350.000,00", "U$S11,59"],
+    [],
+    ["Pago de tarjeta y devoluciones", "", "", "", "", ""],
+    ["Fecha", "Descripción", "Cuotas", "Comprobante", "Monto en pesos", "Monto en dólares"],
+    ["11/11/2026", "Su pago en pesos", "", "05127773", "$-500.000,00", ""],
+    ["", "Cr.rg 5617 30% m", "", "04138629", "$-5.481,81", ""],
+    [],
+    ["Tarjeta de Alex Gómez - Visa Crédito terminada en 0000", "", "", "", "", ""],
+    ["Fecha", "Descripción", "Cuotas", "Comprobante", "Monto en pesos", "Monto en dólares"],
+    ["12/01/2026", "Supermercado Central", "11 de 12", "00004004", "$108.524,91", ""],
+    ["16/11/2026", "Tienda Local", "", "00744938", "$29.300,00", ""],
+    ["", "Cloud Workspace Intl", "", "00470898", "", "U$S11,59"],
+    ["20/11/2026", "Devolucion Comercio", "", "00825161", "$-19.297,00", ""],
+    ["Subtotal de Visa Crédito terminada en 0000", "", "", "", "$118.527,91", "U$S11,59"],
+  ];
+
+  const parsed = parseSpreadsheetStatement({
+    rows,
+    sheetName: "Visa 0000",
+    fallbackPeriod: "2026-11",
+    fileName: "ultimos_consumos.xlsx",
+  });
+
+  assert.equal(parsed.format, "SANTANDER_VISA_EXCEL");
+  assert.equal(parsed.isPartialStatement, true);
+  assert.equal(parsed.closingDate, "2026-11-26");
+  assert.equal(parsed.dueDate, "2026-12-04");
+  assert.equal(parsed.statementPeriod, "2026-12");
+
+  const cardPayments = parsed.entries.filter((e) => e.entryKind === "CARD_PAYMENT");
+  const taxCredits = parsed.entries.filter((e) => e.entryKind === "TAX_CREDIT");
+  const movements = parsed.entries.filter((e) => e.entryKind === "MOVEMENT");
+
+  assert.equal(cardPayments.length, 1);
+  assert.equal(taxCredits.length, 1);
+  assert.equal(taxCredits[0].tipo, "INGRESO");
+  assert.equal(movements.length, 4);
+
+  const cuotaItem = movements.find((m) => /supermercado central/i.test(m.descripcion));
+  assert.ok(cuotaItem && cuotaItem.cuotaActual === 11 && cuotaItem.cantidadCuotas === 12);
+
+  const usdItem = movements.find((m) => m.moneda === "USD");
+  assert.ok(usdItem && usdItem.monto === 11.59 && usdItem.fecha === "2026-11-16");
+
+  const refund = movements.find((m) => /devolucion comercio/i.test(m.descripcion));
+  assert.ok(refund && refund.tipo === "INGRESO" && refund.monto === 19297);
+});
+
+test("Capa 1A: Parser Excel Santander Último resumen extrae consumos e impuestos de Otros conceptos", () => {
+  const rows: string[][] = [
+    ["Movimientos del resumen"],
+    ["Tarjeta Visa Crédito terminada en 0000"],
+    ["Fecha de cierre", "Fecha de vencimiento"],
+    ["28/05/2026", "05/06/2026"],
+    ["Total a pagar", ""],
+    ["$150.000,00", "U$S10,00"],
+    ["Tarjeta de Alex Gómez - Visa Crédito terminada en 0000"],
+    ["Fecha", "Descripción", "Cuotas", "Comprobante", "Monto en pesos", "Monto en dólares"],
+    ["20/05/2026", "Combustible Ruta", "", "403904*", "$87.456,05", ""],
+    ["", "Refund Global", "", "", "", "U$S-10,00"],
+    ["Total de Visa Crédito terminada en 0000", "", "", "", "$87.456,05", "U$S-10,00"],
+    ["Otros conceptos"],
+    ["Descripción", "Monto en pesos"],
+    ["Impuesto de sellos $", "$29.795,59"],
+    ["Iva rg 4240 21%", "$1.459,39"],
+    ["Aviso importante: Este archivo no posee validez legal."],
+  ];
+
+  const parsed = parseSpreadsheetStatement({
+    rows,
+    sheetName: "Visa 0000",
+    fallbackPeriod: "2026-06",
+  });
+
+  assert.equal(parsed.format, "SANTANDER_VISA_EXCEL");
+  assert.equal(parsed.isPartialStatement, false);
+  const taxes = parsed.entries.filter((e) => e.entryKind === "TAX_FEE");
+  assert.equal(taxes.length, 2);
+  assert.ok(Math.abs(taxes[0].monto - 29795.59) < 0.01);
+  const refund = parsed.entries.find((e) => /refund global/i.test(e.descripcion));
+  assert.ok(refund && refund.moneda === "USD" && refund.tipo === "INGRESO");
+});
+
+test("Capa 1B: Parser Excel Movimientos Cuenta Santander maneja filas desplazadas, decimales con punto e ignora Saldo", () => {
+  const rows: string[][] = [
+    ["", "Cuenta", "Cuenta única 000-000000/0"],
+    ["", "Moneda", "Pesos"],
+    ["", "Fecha", "01/10/2026 - 24/11/2026"],
+    ["", "Últimos movimientos"],
+    ["", "Fecha", "Sucursal origen", "Descripción", "Referencia", "Caja de Ahorro", "Cuenta Corriente", "Saldo"],
+    ["", "16/11/2026", "001 - CENTRO", "Extraccion autoservicio \t Tarj nro. 0001", "00000134", "-42000.00", "", "55.81"],
+    ["", "12/11/2026", "001 - CENTRO", "Pago interes por saldo en cuenta \t Del 01/10/26", "000001504", "0.21", "", "55.81"],
+    ["", "11/11/2026", "000 - CENTRAL", "Transferencia recibida \t De ALEX GOMEZ / varios", "67789451", "82800.00", "", "82855.81"],
+    ["", "11/11/2026", "000 - CENTRAL", "Pago de tarjeta de credito \t ", "000001502", "-1617145.60", "", "55.60"],
+    ["", "06/11/2026", "000 - CENTRAL", "Promo modo \t 20% en supermercado", "10320308", "25000.00", "", "475001.20"],
+    ["", "", "", "", "", "", "", ""],
+  ];
+
+  const parsed = parseSpreadsheetStatement({
+    rows,
+    sheetName: "UltimosMovimientos",
+    fallbackPeriod: "2026-11",
+    userFullName: "Alex Gómez",
+  });
+
+  assert.equal(parsed.format, "SANTANDER_ACCOUNT_EXCEL");
+  assert.equal(parsed.entries.length, 5);
+  assert.ok(parsed.entries.some((e) => e.entryKind === "YIELD" && e.monto === 0.21));
+  assert.ok(parsed.entries.some((e) => e.entryKind === "SELF_TRANSFER" && e.monto === 82800));
+  assert.ok(parsed.entries.some((e) => e.entryKind === "CARD_PAYMENT" && e.monto === 1617145.6));
+  const cashW = parsed.entries.find((e) => /extraccion/i.test(e.descripcion));
+  assert.ok(cashW && cashW.metodo_pago === "EFECTIVO" && cashW.tipo === "EGRESO");
+  const promo = parsed.entries.find((e) => /promo modo/i.test(e.descripcion));
+  assert.ok(promo && promo.tipo === "INGRESO" && promo.monto === 25000);
+});
+
+test("Capa 2: Parser universal detecta planillas de otros bancos (Débito/Crédito) y permite remapeo manual", () => {
+  // Caso A: Otro banco genérico con metadata arriba y columnas Débito / Crédito separadas
+  const csvOtroBanco = [
+    "Extracto Cuenta Banco Genérico",
+    "Titular;Alex Gómez",
+    "F. Operación;Concepto;Sucursal;Débito;Crédito;Saldo",
+    "05/11/2026;Supermercado Barrio;01;$45.500,00;;154.500,00",
+    "07/11/2026;Sueldo Empresa SA;01;;$1.500.000,00;1.654.500,00",
+  ].join("\n");
+
+  const rowsA = parseCsvTextToRows(csvOtroBanco);
+  const parsedA = parseSpreadsheetStatement({
+    rows: rowsA,
+    sheetName: "Extracto",
+    fallbackPeriod: "2026-11",
+  });
+
+  assert.equal(parsedA.format, "GENERIC_SPREADSHEET");
+  assert.equal(parsedA.needsColumnMapping, false);
+  assert.equal(parsedA.entries.length, 2);
+  assert.equal(parsedA.entries[0].tipo, "EGRESO");
+  assert.equal(parsedA.entries[0].monto, 45500);
+  assert.equal(parsedA.entries[1].tipo, "INGRESO");
+  assert.equal(parsedA.entries[1].monto, 1500000);
+
+  // Caso B: Planilla con títulos irreconocibles -> dispara needsColumnMapping y remapea manual
+  const rowsB: string[][] = [
+    ["ColX", "ColY", "ColZ"],
+    ["10/11/2026", "Farmacia 24hs", "18500"],
+  ];
+  const parsedB = parseSpreadsheetStatement({
+    rows: rowsB,
+    sheetName: "Raro",
+    fallbackPeriod: "2026-11",
+  });
+  assert.equal(parsedB.needsColumnMapping, true);
+
+  const remapped = parseRowsWithColumnMapping({
+    rows: rowsB,
+    headerRowIndex: 0,
+    sheetName: "Raro",
+    fallbackPeriod: "2026-11",
+    mapping: {
+      dateCol: 0,
+      descriptionCol: 1,
+      amountCol: 2,
+      usdAmountCol: null,
+      debitCol: null,
+      creditCol: null,
+      installmentsCol: null,
+      currencyHint: "ARS",
+      sourceKind: "CREDIT_CARD",
+      invertSign: true,
+    },
+  });
+  assert.equal(remapped.needsColumnMapping, false);
+  assert.equal(remapped.entries.length, 1);
+  assert.equal(remapped.entries[0].descripcion, "Farmacia 24hs");
+  assert.equal(remapped.entries[0].monto, 18500);
+  assert.equal(remapped.entries[0].tipo, "EGRESO");
+});
+
+test("Estado inicial limpio (buildCleanStateSnapshot) arranca en cero y calcula métricas sin NaN", () => {
+  const clean = buildCleanStateSnapshot();
+  assert.equal(clean.transactions.length, 0);
+  assert.equal(clean.creditCards.length, 0);
+  assert.equal(clean.installmentPlans.length, 0);
+  assert.equal(clean.installments.length, 0);
+  assert.equal(clean.savingsGoals.length, 0);
+  assert.equal(clean.recurringTemplates.length, 0);
+  assert.ok(clean.categories.length > 0);
+  assert.ok(clean.workspaces.length === 2);
+
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const curPeriod = getCurrentPeriod();
+
+  const summary = calculateUnifiedBudget({
+    workspace: wsPersonal,
+    transactions: clean.transactions,
+    plans: clean.installmentPlans,
+    installments: clean.installments,
+    cards: clean.creditCards,
+    period: curPeriod,
+    displayCurrency: "ARS",
+    currentFxRate: 1185,
+  });
+  assert.equal(summary.ingresosTotales, 0);
+  assert.equal(summary.egresosTotales, 0);
+  assert.equal(summary.saldoDisponibleParaGastar, 0);
+  assert.equal(summary.tasaAhorroRealPct, 0);
+
+  const savings = calculateWorkspaceSavingsSummary({
+    workspace: wsPersonal,
+    transactions: clean.transactions,
+    goals: clean.savingsGoals,
+    currentFxRate: 1185,
+    currentPeriod: curPeriod,
+  });
+  assert.equal(savings.patrimonioAhorradoUsd, 0);
+  assert.equal(savings.libreSinAsignarUsd, 0);
 });

@@ -986,7 +986,7 @@ export function buildDemoStateSnapshot(): FinanceStateSnapshot {
       category_id: "cat-casa",
       metodo_pago: "MERCADO_PAGO",
       fecha: `${curPeriod}-06`,
-      estado: "PENDIENTE",
+      estado: "CONFIRMADO",
       origen_fondos: null,
       modo_reintegro: "NO_APLICA",
       estado_reintegro: "NO_APLICA",
@@ -1432,5 +1432,88 @@ export function buildDemoStateSnapshot(): FinanceStateSnapshot {
     inflationRates,
     recurringTemplates,
     cardStatementOverrides,
+  };
+}
+
+/**
+ * Snapshot inicial completamente limpio (0 movimientos, 0 tarjetas, 0 metas, 0 plantillas)
+ * conservando categorías base, reglas de autocompletado genéricas y cotizaciones/IPC.
+ */
+export function buildCleanStateSnapshot(): FinanceStateSnapshot {
+  const base = buildDemoStateSnapshot();
+
+  const cleanUser: Profile = {
+    id: "user-local-1",
+    nombre: "Yo",
+    email: "personal@local.app",
+    telegram_chat_id: null,
+  };
+
+  const partnerUser: Profile = {
+    id: "user-local-2",
+    nombre: "Pareja",
+    email: "pareja@local.app",
+    telegram_chat_id: null,
+  };
+
+  const wsPersonal: Workspace = {
+    ...base.workspaces[0],
+    id: "ws-personal",
+    nombre: "Mi Espacio Personal",
+    telegram_chat_id: null,
+    invite_code: null,
+  };
+
+  const wsShared: Workspace = {
+    ...base.workspaces[1],
+    id: "ws-shared",
+    nombre: "Fondo Común / Casa",
+    telegram_chat_id: null,
+    invite_code: "CASA2026",
+  };
+
+  const members: WorkspaceMember[] = [
+    {
+      id: "mem-1",
+      workspace_id: wsPersonal.id,
+      user_id: cleanUser.id,
+      rol: "OWNER",
+      porcentaje_aporte: 100,
+      profile: cleanUser,
+    },
+    {
+      id: "mem-2",
+      workspace_id: wsShared.id,
+      user_id: cleanUser.id,
+      rol: "OWNER",
+      porcentaje_aporte: 50,
+      profile: cleanUser,
+    },
+    {
+      id: "mem-3",
+      workspace_id: wsShared.id,
+      user_id: partnerUser.id,
+      rol: "MEMBER",
+      porcentaje_aporte: 50,
+      profile: partnerUser,
+    },
+  ];
+
+  return {
+    mode: "demo",
+    currentUser: cleanUser,
+    workspaces: [wsPersonal, wsShared],
+    members,
+    categories: base.categories,
+    transactions: [],
+    creditCards: [],
+    installmentPlans: [],
+    installments: [],
+    exchangeRates: base.exchangeRates,
+    keywordRules: base.keywordRules,
+    savingsGoals: [],
+    inflationRates: base.inflationRates,
+    recurringTemplates: [],
+    cardStatementOverrides: [],
   };
 }

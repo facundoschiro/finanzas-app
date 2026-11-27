@@ -17,7 +17,7 @@ import {
   reconcileCashWalletAction,
   settleReimbursementsAction,
 } from "@/actions/finance-actions";
-import { buildDemoStateSnapshot, type FinanceStateSnapshot } from "@/lib/demo-data";
+import { buildCleanStateSnapshot, type FinanceStateSnapshot } from "@/lib/demo-data";
 import {
   applyKeywordRules,
   buildCashReconciliationAdjustment,
@@ -51,6 +51,7 @@ import {
 } from "@/lib/utils";
 import type {
   CardStatementOverride,
+  Category,
   CreditCard,
   Currency,
   ExchangeRate,
@@ -74,11 +75,12 @@ import type {
   WorkspaceSavingsSummary,
 } from "@/types/finance";
 
-const DEMO_STORAGE_KEY = "finanzas_pareja_demo_v4";
+const DEMO_STORAGE_KEY = "finanzas_local_v1";
 const LEGACY_DEMO_KEYS = [
   "finanzas_pareja_demo_v1",
   "finanzas_pareja_demo_v2",
   "finanzas_pareja_demo_v3",
+  "finanzas_pareja_demo_v4",
 ];
 const THEME_STORAGE_KEY = "finanzas_theme";
 
@@ -102,28 +104,12 @@ export type QuadrantFilter =
 function normalizeDemoSnapshot(
   snapshot: FinanceStateSnapshot
 ): FinanceStateSnapshot {
-  let normalizedGoals: SavingsGoal[] = (snapshot.savingsGoals ?? []).map((g) => ({
+  const normalizedGoals: SavingsGoal[] = (snapshot.savingsGoals ?? []).map((g) => ({
     ...g,
     tipo_meta: g.tipo_meta ?? ("OBJETIVO_FIJO" as SavingsGoalType),
     porcentaje_asignacion: g.porcentaje_asignacion ?? 0,
     monto_usado: g.monto_usado ?? 0,
   }));
-
-  const personalWs = snapshot.workspaces.find((w) => w.tipo === "PERSONAL");
-  const hasPersonalGoals = personalWs
-    ? normalizedGoals.some((g) => g.workspace_id === personalWs.id)
-    : true;
-
-  if (personalWs && !hasPersonalGoals) {
-    const defaultSnapshot = buildDemoStateSnapshot();
-    const defaultPersonalWs = defaultSnapshot.workspaces.find(
-      (w) => w.tipo === "PERSONAL"
-    );
-    const defaultPersonalGoals = defaultSnapshot.savingsGoals
-      .filter((g) => g.workspace_id === defaultPersonalWs?.id)
-      .map((g) => ({ ...g, workspace_id: personalWs.id }));
-    normalizedGoals = [...defaultPersonalGoals, ...normalizedGoals];
-  }
 
   return {
     ...snapshot,
@@ -162,6 +148,19 @@ export interface AddTransactionInput {
   };
 }
 
+export interface QuickTxPreset {
+  tipo?: TransactionType;
+  metodoPago?: PaymentMethod;
+  cardId?: string;
+}
+
+export interface SuccessToastMessage {
+  message: string;
+  actionLabel?: string;
+  actionPeriod?: string;
+  actionTab?: NavTab;
+}
+
 export interface AddInstallmentPlanInput {
   card_id: string;
   descripcion: string;
@@ -196,6 +195,13 @@ interface FinanceContextValue {
   reconcileInitialSource: "CREDIT_CARD" | "MERCADO_PAGO";
   openReconcileModal: (source?: "CREDIT_CARD" | "MERCADO_PAGO") => void;
   closeReconcileModal: () => void;
+  quickTxModalOpen: boolean;
+  quickTxPreset: QuickTxPreset | null;
+  openQuickTxModal: (preset?: QuickTxPreset) => void;
+  closeQuickTxModal: () => void;
+  lastSuccessToast: SuccessToastMessage | null;
+  showSuccessToast: (toast: SuccessToastMessage) => void;
+  clearSuccessToast: () => void;
   beltTighteningMode: boolean;
   setBeltTighteningMode: (val: boolean) => void;
   latestRatesMap: Record<ExchangeRateType, number>;
@@ -341,6 +347,13 @@ interface FinanceContextValue {
     es_necesario: boolean;
   }) => Promise<void>;
   deleteKeywordRule: (ruleId: string) => Promise<void>;
+  addCategory: (input: {
+    nombre: string;
+    color: string;
+    es_fijo_default?: boolean;
+    es_necesario_default?: boolean;
+  }) => Promise<Category | null>;
+  deleteCategory: (categoryId: string) => Promise<void>;
   resetDemoData: () => void;
 }
 
@@ -362,7 +375,7 @@ export function FinanceProvider({
         cardStatementOverrides: initialData.cardStatementOverrides ?? [],
       };
     }
-    return buildDemoStateSnapshot();
+    return buildCleanStateSnapshot();
   });
 
   const [activeWorkspaceId, setActiveWorkspaceIdState] = useState<string>(
@@ -380,6 +393,10 @@ export function FinanceProvider({
   const [reconcileInitialSource, setReconcileInitialSource] = useState<
     "CREDIT_CARD" | "MERCADO_PAGO"
   >("CREDIT_CARD");
+  const [quickTxModalOpen, setQuickTxModalOpen] = useState<boolean>(false);
+  const [quickTxPreset, setQuickTxPreset] = useState<QuickTxPreset | null>(null);
+  const [lastSuccessToast, setLastSuccessToast] =
+    useState<SuccessToastMessage | null>(null);
   const [beltTighteningMode, setBeltTighteningMode] = useState<boolean>(false);
 
   const openReconcileModal = useCallback(
@@ -392,6 +409,32 @@ export function FinanceProvider({
   const closeReconcileModal = useCallback(() => {
     setReconcileModalOpen(false);
   }, []);
+
+  const openQuickTxModal = useCallback((preset?: QuickTxPreset) => {
+    setQuickTxPreset(preset ?? null);
+    setQuickTxModalOpen(true);
+  }, []);
+
+  const closeQuickTxModal = useCallback(() => {
+    setQuickTxModalOpen(false);
+    setQuickTxPreset(null);
+  }, []);
+
+  const showSuccessToast = useCallback((toast: SuccessToastMessage) => {
+    setLastSuccessToast(toast);
+  }, []);
+
+  const clearSuccessToast = useCallback(() => {
+    setLastSuccessToast(null);
+  }, []);
+
+  useEffect(() => {
+    if (!lastSuccessToast) return;
+    const timer = window.setTimeout(() => {
+      setLastSuccessToast(null);
+    }, 7500);
+    return () => window.clearTimeout(timer);
+  }, [lastSuccessToast]);
   const [ratesLoading, setRatesLoading] = useState<boolean>(false);
   const [inflationLoading, setInflationLoading] = useState<boolean>(false);
   const [lastAlertMessage, setLastAlertMessage] = useState<string | null>(null);
@@ -2272,10 +2315,83 @@ export function FinanceProvider({
     [state.mode]
   );
 
+  const addCategory = useCallback(
+    async (input: {
+      nombre: string;
+      color: string;
+      es_fijo_default?: boolean;
+      es_necesario_default?: boolean;
+    }): Promise<Category | null> => {
+      const cleanName = input.nombre.trim();
+      if (!cleanName) return null;
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        const { data } = await sb!
+          .from("categories")
+          .insert({
+            workspace_id: activeWorkspace.id,
+            nombre: cleanName,
+            icono: "tag",
+            color: input.color,
+            es_fijo_default: Boolean(input.es_fijo_default),
+            es_necesario_default: input.es_necesario_default ?? true,
+          })
+          .select("*")
+          .single();
+        if (data) {
+          const cat = data as Category;
+          setState((prev) => ({
+            ...prev,
+            categories: [...prev.categories, cat],
+          }));
+          return cat;
+        }
+        return null;
+      }
+
+      const cat: Category = {
+        id: `cat-${crypto.randomUUID().slice(0, 8)}`,
+        workspace_id: activeWorkspace.id,
+        nombre: cleanName,
+        icono: "tag",
+        color: input.color,
+        es_fijo_default: Boolean(input.es_fijo_default),
+        es_necesario_default: input.es_necesario_default ?? true,
+      };
+      setState((prev) => ({
+        ...prev,
+        categories: [...prev.categories, cat],
+      }));
+      return cat;
+    },
+    [state.mode, activeWorkspace.id]
+  );
+
+  const deleteCategory = useCallback(
+    async (categoryId: string) => {
+      setState((prev) => ({
+        ...prev,
+        categories: prev.categories.filter(
+          (c) => !(c.id === categoryId && c.workspace_id !== null)
+        ),
+      }));
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("categories")
+          .delete()
+          .eq("id", categoryId)
+          .not("workspace_id", "is", null);
+      }
+    },
+    [state.mode]
+  );
+
   const resetDemoData = useCallback(() => {
     if (state.mode !== "demo") return;
     window.localStorage.removeItem(DEMO_STORAGE_KEY);
-    const fresh = buildDemoStateSnapshot();
+    const fresh = buildCleanStateSnapshot();
     setState(fresh);
     setActiveWorkspaceId(fresh.workspaces[0].id);
     setLastAlertMessage(null);
@@ -2301,6 +2417,13 @@ export function FinanceProvider({
     reconcileInitialSource,
     openReconcileModal,
     closeReconcileModal,
+    quickTxModalOpen,
+    quickTxPreset,
+    openQuickTxModal,
+    closeQuickTxModal,
+    lastSuccessToast,
+    showSuccessToast,
+    clearSuccessToast,
     beltTighteningMode,
     setBeltTighteningMode,
     latestRatesMap,
@@ -2350,6 +2473,8 @@ export function FinanceProvider({
     updateProfileTelegramId,
     addKeywordRule,
     deleteKeywordRule,
+    addCategory,
+    deleteCategory,
     resetDemoData,
   };
 

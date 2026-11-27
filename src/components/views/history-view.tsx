@@ -21,6 +21,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { ProjectionAndUsdCharts } from "@/components/dashboard/projection-and-usd-charts";
 import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
 import {
@@ -58,7 +59,7 @@ export function HistoryView() {
 
   // Lupita de Inflación
   const [lupitaCategoryId, setLupitaCategoryId] = useState<string>("");
-  const [lupitaSearch, setLupitaSearch] = useState<string>("gatos");
+  const [lupitaSearch, setLupitaSearch] = useState<string>("");
 
   const { startPeriod, endPeriod } = useMemo(() => {
     if (preset === "CUSTOM") {
@@ -473,13 +474,13 @@ export function HistoryView() {
               Lupita de inflación (comparador punta a punta)
             </h3>
             <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Medí si tu sueldo o un gasto puntual (ej. alimento gatos, alquiler) le ganó o perdió contra el IPC y el dólar
+              Medí si tu sueldo o un gasto puntual (ej. supermercado, alquiler) le ganó o perdió contra el IPC y el dólar
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {[
               { label: "Sueldo", search: "sueldo", cat: "" },
-              { label: "Alimento gatos", search: "gatos", cat: "" },
+              { label: "Supermercado", search: "", cat: "cat-super" },
               { label: "Salidas", search: "", cat: "cat-salidas" },
             ].map((chip) => (
               <button
@@ -502,7 +503,7 @@ export function HistoryView() {
               <Search className="absolute top-2.5 left-3 h-4 w-4 text-[#747b88]" />
               <input
                 type="text"
-                placeholder="Buscar ítem (ej: gatos, sueldo, alquiler)..."
+                placeholder="Buscar ítem (ej: alquiler, prepaga, sueldo)..."
                 value={lupitaSearch}
                 onChange={(e) => setLupitaSearch(e.target.value)}
                 className="w-full rounded-xl border border-[#e2dfd6] bg-white py-2 pr-3 pl-9 text-xs text-[#111318] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
@@ -667,6 +668,9 @@ export function HistoryView() {
           </div>
         </CardContent>
       </Card>
+
+      {/* GRÁFICOS DE CUOTAS FUTURAS (12 MESES) Y EVOLUCIÓN EN USD CONSTANTES */}
+      <ProjectionAndUsdCharts />
     </div>
   );
 }

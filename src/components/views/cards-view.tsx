@@ -1,14 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Calculator,
-  Calendar,
   CheckCircle2,
   CreditCard as CardIcon,
   Pencil,
   Plus,
-  ShoppingBag,
   Trash2,
 } from "lucide-react";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
@@ -17,9 +15,8 @@ import { useFinance } from "@/context/finance-context";
 import {
   compareInstallmentsVsCash,
   estimateDaysToFirstDueDate,
-  suggestFirstStatementPeriod,
 } from "@/lib/finance/installments";
-import { formatMoney, formatPeriodLong, getTodayIso } from "@/lib/utils";
+import { addMonthsToPeriod, formatMoney, formatPeriodLong, getTodayIso } from "@/lib/utils";
 import type { Currency } from "@/types/finance";
 
 const inputClass =
@@ -30,12 +27,13 @@ export function CardsView() {
     state,
     activeWorkspace,
     selectedPeriod,
+    setSelectedPeriod,
     currentFxRate,
     addCreditCard,
     updateCreditCard,
     deleteCreditCard,
     upsertCardStatementOverride,
-    addInstallmentPlan,
+    openQuickTxModal,
     markStatementPaid,
   } = useFinance();
 
@@ -67,16 +65,6 @@ export function CardsView() {
   const [ovVtoReal, setOvVtoReal] = useState("");
   const [ovImpuestos, setOvImpuestos] = useState("0");
 
-  // Form nueva compra en tarjeta
-  const [selectedCardId, setSelectedCardId] = useState(wsCards[0]?.id ?? "");
-  const [compraDesc, setCompraDesc] = useState("");
-  const [compraMonto, setCompraMonto] = useState("");
-  const [compraMoneda, setCompraMoneda] = useState<Currency>("ARS");
-  const [cantidadCuotas, setCantidadCuotas] = useState("6");
-  const [fechaCompra, setFechaCompra] = useState(getTodayIso());
-  const [esNecesario, setEsNecesario] = useState(true);
-  const [firstPeriodOverride, setFirstPeriodOverride] = useState(selectedPeriod);
-
   // Calculadora Cuotas vs Contado 2.0 (Inflación + TNA Mercado Pago)
   const [calcContado, setCalcContado] = useState("300000");
   const [calcTotalCuotas, setCalcTotalCuotas] = useState("350000");
@@ -94,21 +82,6 @@ export function CardsView() {
     );
   });
   const [showWalletBreakdown, setShowWalletBreakdown] = useState(true);
-
-  useEffect(() => {
-    if (!wsCards.some((c) => c.id === selectedCardId)) {
-      setSelectedCardId(wsCards[0]?.id ?? "");
-    }
-  }, [wsCards, selectedCardId]);
-
-  useEffect(() => {
-    const card = wsCards.find((c) => c.id === selectedCardId);
-    const suggested = suggestFirstStatementPeriod(
-      fechaCompra,
-      card?.dia_cierre_habitual ?? 20
-    );
-    setFirstPeriodOverride(suggested);
-  }, [fechaCompra, selectedCardId, wsCards]);
 
   const handleCreateCard = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,30 +138,6 @@ export function CardsView() {
     setOpenOverrideCardId(null);
   };
 
-  const handleCreatePlan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const montoNum = Number(compraMonto);
-    const cuotasNum = Math.max(1, Math.floor(Number(cantidadCuotas) || 1));
-    if (!selectedCardId || !compraDesc.trim() || !Number.isFinite(montoNum) || montoNum <= 0) {
-      return;
-    }
-    await addInstallmentPlan({
-      card_id: selectedCardId,
-      descripcion: compraDesc.trim(),
-      monto_total: montoNum,
-      moneda: compraMoneda,
-      cantidad_cuotas: cuotasNum,
-      fecha_compra: fechaCompra,
-      es_necesario: esNecesario,
-      category_id: null,
-      first_period_override: firstPeriodOverride,
-      origen_fondos: activeWorkspace.tipo === "SHARED" ? "BOLSILLO_PERSONAL" : null,
-      modo_reintegro: activeWorkspace.tipo === "SHARED" ? "DESDE_POZO" : "NO_APLICA",
-    });
-    setCompraDesc("");
-    setCompraMonto("");
-  };
-
   const comparison = useMemo(
     () =>
       compareInstallmentsVsCash({
@@ -202,6 +151,11 @@ export function CardsView() {
     [calcContado, calcTotalCuotas, calcCuotas, calcInflacion, calcTna, calcDiasFirst]
   );
 
+  const nextPeriod = useMemo(
+    () => addMonthsToPeriod(selectedPeriod, 1),
+    [selectedPeriod]
+  );
+
   const statementsByCard = useMemo(() => {
     const planMap = new Map(wsPlans.map((p) => [p.id, p]));
     return wsCards.map((card) => {
@@ -210,6 +164,11 @@ export function CardsView() {
         const plan = planMap.get(inst.plan_id);
         return plan?.card_id === card.id;
       });
+      const nextPeriodCount = state.installments.filter((inst) => {
+        if (inst.periodo_resumen !== nextPeriod) return false;
+        const plan = planMap.get(inst.plan_id);
+        return plan?.card_id === card.id;
+      }).length;
 
       const override = state.cardStatementOverrides.find(
         (o) =>
@@ -239,6 +198,7 @@ export function CardsView() {
           inst,
           plan: planMap.get(inst.plan_id)!,
         })),
+        nextPeriodCount,
         cuotasArs,
         impuestosArs,
         totalArs,
@@ -252,23 +212,38 @@ export function CardsView() {
     state.cardStatementOverrides,
     activeWorkspace.id,
     selectedPeriod,
+    nextPeriod,
     currentFxRate,
   ]);
 
   return (
     <div className="space-y-6">
-      {/* TARJETAS + FORM NUEVA COMPRA */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <Card className="lg:col-span-5">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Tarjetas de crédito
-              </h2>
-              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Podés editar días habituales de cierre y vencimiento
-              </p>
-            </div>
+      {/* MIS TARJETAS DE CRÉDITO */}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Tarjetas de crédito
+            </h2>
+            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+              Configurá cierres y vencimientos o cargá compras en 1 pago / cuotas directo desde + Movimiento
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                openQuickTxModal({
+                  tipo: "EGRESO",
+                  metodoPago: "CREDITO",
+                  cardId: wsCards[0]?.id,
+                })
+              }
+              disabled={wsCards.length === 0}
+              className="flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+            >
+              <Plus className="h-3.5 w-3.5" /> Cargar compra
+            </button>
             <button
               type="button"
               onClick={() => setShowCardForm(!showCardForm)}
@@ -276,64 +251,66 @@ export function CardsView() {
             >
               <Plus className="h-3.5 w-3.5" /> Nueva tarjeta
             </button>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {showCardForm && (
-              <form
-                onSubmit={handleCreateCard}
-                className="space-y-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]"
-              >
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej: Visa Santander"
-                  value={cardName}
-                  onChange={(e) => setCardName(e.target.value)}
-                  className={inputClass}
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
-                      Día de cierre
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="31"
-                      value={cierreDay}
-                      onChange={(e) => setCierreDay(e.target.value)}
-                      className={`${inputClass} font-mono-num`}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
-                      Día vencimiento
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="31"
-                      value={vtoDay}
-                      onChange={(e) => setVtoDay(e.target.value)}
-                      className={`${inputClass} font-mono-num`}
-                    />
-                  </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {showCardForm && (
+            <form
+              onSubmit={handleCreateCard}
+              className="space-y-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]"
+            >
+              <input
+                type="text"
+                required
+                placeholder="Ej: Visa Santander"
+                value={cardName}
+                onChange={(e) => setCardName(e.target.value)}
+                className={inputClass}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
+                    Día de cierre
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={cierreDay}
+                    onChange={(e) => setCierreDay(e.target.value)}
+                    className={`${inputClass} font-mono-num`}
+                  />
                 </div>
-                <button
-                  type="submit"
-                  className="w-full rounded-xl bg-[#111318] py-2 text-xs font-semibold text-white dark:bg-emerald-500 dark:text-[#0a0d12]"
-                >
-                  Guardar tarjeta
-                </button>
-              </form>
-            )}
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
+                    Día vencimiento
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={vtoDay}
+                    onChange={(e) => setVtoDay(e.target.value)}
+                    className={`${inputClass} font-mono-num`}
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-[#111318] py-2 text-xs font-semibold text-white dark:bg-emerald-500 dark:text-[#0a0d12]"
+              >
+                Guardar tarjeta
+              </button>
+            </form>
+          )}
 
-            {wsCards.length === 0 ? (
-              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Todavía no cargaste tarjetas en este espacio.
-              </p>
-            ) : (
-              wsCards.map((c) => (
+          {wsCards.length === 0 ? (
+            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+              Todavía no cargaste tarjetas en este espacio.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {wsCards.map((c) => (
                 <div key={c.id} className="space-y-2">
                   {editingCardId === c.id ? (
                     <form
@@ -393,19 +370,33 @@ export function CardsView() {
                     </form>
                   ) : (
                     <div className="flex items-center justify-between rounded-xl border border-[#1f2735]/20 bg-[#111318] p-3.5 text-white dark:border-[#2a3446] dark:bg-[#171d29]">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-emerald-400">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-emerald-400">
                           <CardIcon className="h-4 w-4" />
                         </div>
-                        <div>
-                          <p className="text-sm font-bold">{c.nombre}</p>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold">{c.nombre}</p>
                           <p className="font-mono-num text-[11px] text-slate-300">
                             Cierre día {c.dia_cierre_habitual} / Vto día{" "}
                             {c.dia_vencimiento_habitual}
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openQuickTxModal({
+                              tipo: "EGRESO",
+                              metodoPago: "CREDITO",
+                              cardId: c.id,
+                            })
+                          }
+                          className="rounded-lg bg-indigo-500/20 px-2 py-1 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/40"
+                          title="Cargar compra en esta tarjeta"
+                        >
+                          + Compra
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleStartEditCard(c)}
@@ -428,167 +419,11 @@ export function CardsView() {
                     </div>
                   )}
                 </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
-
-        {/* FORM COMPRA EN CUOTAS */}
-        <Card className="lg:col-span-7">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-              <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Cargar compra con tarjeta (1 pago o cuotas)
-              </h2>
+              ))}
             </div>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Calcula el primer resumen según la fecha de cierre y permite ajustar el mes por corrimientos de feriados.
-            </p>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreatePlan} className="space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Tarjeta
-                  </label>
-                  <select
-                    value={selectedCardId}
-                    onChange={(e) => setSelectedCardId(e.target.value)}
-                    className={`${inputClass} font-semibold`}
-                  >
-                    {wsCards.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nombre} (cierra {c.dia_cierre_habitual})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Descripción
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ej: Heladera, Pasajes, Zapatillas..."
-                    value={compraDesc}
-                    onChange={(e) => setCompraDesc(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Monto total
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    placeholder="240000"
-                    value={compraMonto}
-                    onChange={(e) => setCompraMonto(e.target.value)}
-                    className={`${inputClass} font-mono-num font-bold`}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Moneda
-                  </label>
-                  <select
-                    value={compraMoneda}
-                    onChange={(e) => setCompraMoneda(e.target.value as Currency)}
-                    className={`${inputClass} font-semibold`}
-                  >
-                    <option value="ARS">ARS $</option>
-                    <option value="USD">USD u$s</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Cuotas
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="36"
-                    value={cantidadCuotas}
-                    onChange={(e) => setCantidadCuotas(e.target.value)}
-                    className={`${inputClass} font-mono-num font-bold`}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Fecha compra
-                  </label>
-                  <input
-                    type="date"
-                    value={fechaCompra}
-                    onChange={(e) => setFechaCompra(e.target.value)}
-                    className={`${inputClass} font-mono-num`}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                    <Calendar className="h-3.5 w-3.5" />
-                    Primer resumen (presup.)
-                  </label>
-                  <input
-                    type="month"
-                    value={firstPeriodOverride}
-                    onChange={(e) => setFirstPeriodOverride(e.target.value)}
-                    className="font-mono-num w-full rounded-xl border border-indigo-200 bg-indigo-50/40 px-3 py-2 text-xs font-bold text-indigo-950 dark:border-indigo-800/70 dark:bg-indigo-950/35 dark:text-indigo-200"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                    Prioridad
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setEsNecesario(true)}
-                      className={`rounded-lg py-2 text-xs font-semibold ${
-                        esNecesario
-                          ? "bg-sky-600 text-white"
-                          : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#9ca3af]"
-                      }`}
-                    >
-                      Necesario
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEsNecesario(false)}
-                      className={`rounded-lg py-2 text-xs font-semibold ${
-                        !esNecesario
-                          ? "bg-amber-500 text-white dark:text-[#0a0d12]"
-                          : "border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#9ca3af]"
-                      }`}
-                    >
-                      Evitable
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={wsCards.length === 0}
-                className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-              >
-                Generar {cantidadCuotas} cuota(s) desde {formatPeriodLong(firstPeriodOverride)}
-              </button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* RESÚMENES DEL PERÍODO + IMPUESTOS + BOTÓN CONCILIADOR */}
       <Card>
@@ -603,13 +438,22 @@ export function CardsView() {
           </div>
           <ReconcileLaunchButton
             source="CREDIT_CARD"
-            label="Conciliar Resumen / Subir PDF"
+            label="Conciliar / Subir PDF o Excel"
           />
         </CardHeader>
 
         <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {statementsByCard.map(
-            ({ card, override, items, cuotasArs, impuestosArs, totalArs, hasPending }) => (
+            ({
+              card,
+              override,
+              items,
+              nextPeriodCount,
+              cuotasArs,
+              impuestosArs,
+              totalArs,
+              hasPending,
+            }) => (
               <div
                 key={card.id}
                 className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-4 dark:border-[#1f2735] dark:bg-[#171d29]"
@@ -715,9 +559,18 @@ export function CardsView() {
                 )}
 
                 {items.length === 0 && impuestosArs === 0 ? (
-                  <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                    Sin cuotas ni impuestos imputados a {selectedPeriod}.
-                  </p>
+                  <div className="space-y-1.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                    <p>Sin cuotas ni impuestos imputados a {formatPeriodLong(selectedPeriod)}.</p>
+                    {nextPeriodCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPeriod(nextPeriod)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
+                      >
+                        Tenés {nextPeriodCount} cuota(s) en {formatPeriodLong(nextPeriod)} (cierra el {card.dia_cierre_habitual}) → Ver
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div className="space-y-1.5">
                     {items.map(({ inst, plan }) => (
@@ -781,7 +634,7 @@ export function CardsView() {
             <button
               type="button"
               onClick={() => {
-                const card = wsCards.find((c) => c.id === selectedCardId) ?? wsCards[0];
+                const card = wsCards[0];
                 const d = estimateDaysToFirstDueDate(
                   getTodayIso(),
                   card.dia_cierre_habitual,

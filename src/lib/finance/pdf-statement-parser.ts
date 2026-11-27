@@ -3,9 +3,35 @@ import type { Currency, PaymentMethod, TransactionType } from "@/types/finance";
 
 export type DetectedStatementFormat =
   | "SANTANDER_VISA"
+  | "SANTANDER_VISA_EXCEL"
+  | "SANTANDER_ACCOUNT_EXCEL"
   | "MP_CREDIT_CARD"
   | "MP_ACCOUNT"
+  | "GENERIC_SPREADSHEET"
+  | "AI_PDF"
   | "GENERIC_TEXT";
+
+export interface ColumnMapping {
+  dateCol: number | null;
+  descriptionCol: number | null;
+  amountCol: number | null;
+  usdAmountCol: number | null;
+  debitCol: number | null;
+  creditCol: number | null;
+  installmentsCol: number | null;
+  currencyHint: Currency;
+  sourceKind: "CREDIT_CARD" | "BANK_ACCOUNT";
+  invertSign: boolean;
+}
+
+export interface SpreadsheetPreviewTable {
+  sheetName: string;
+  headers: string[];
+  headerRowIndex: number;
+  sampleRows: string[][];
+  totalDataRows: number;
+  detectedMapping: ColumnMapping;
+}
 
 export interface ParsedPdfEntry {
   fecha: string; // YYYY-MM-DD
@@ -38,6 +64,10 @@ export interface ParsedPdfStatementResult {
   declaredTotalArs: number | null;
   declaredTotalUsd: number | null;
   entries: ParsedPdfEntry[];
+  isPartialStatement?: boolean;
+  needsColumnMapping?: boolean;
+  spreadsheetPreview?: SpreadsheetPreviewTable;
+  rawRows?: string[][];
 }
 
 const SPANISH_MONTHS: Record<string, number> = {
@@ -448,21 +478,29 @@ function extractMpCreditCardStatement(
   };
 }
 
-function isSelfTransferDescription(
+export function isSelfTransferDescription(
   desc: string,
   accountHolder: string | null
 ): boolean {
   const lower = desc.toLowerCase();
   if (/^ingreso de dinero\b/i.test(lower)) return true;
+  if (/entre cuentas propias/i.test(lower)) return true;
 
-  if (lower.includes("transferencia recibida") && accountHolder) {
+  if (
+    (lower.includes("transferencia") || lower.includes("transf.")) &&
+    accountHolder
+  ) {
     const holderTokens = accountHolder
       .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .split(/\s+/)
       .filter((t) => t.length >= 3);
-    // Si coinciden al menos 2 tokens del titular (ej: "alex" y "gomez")
-    const hits = holderTokens.filter((tok) => lower.includes(tok));
-    if (hits.length >= Math.min(2, holderTokens.length)) {
+    const normalizedLower = lower
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    const hits = holderTokens.filter((tok) => normalizedLower.includes(tok));
+    if (holderTokens.length > 0 && hits.length >= Math.min(2, holderTokens.length)) {
       return true;
     }
   }
@@ -575,6 +613,105 @@ function extractMpAccountStatement(text: string): ParsedPdfStatementResult {
   };
 }
 
+/**
+ * Extrae movimientos desde cualquier PDF de banco o billetera no reconocido
+ * buscando filas con fecha + descripción + importe al final de la línea.
+ */
+export function parseGenericTextStatement(
+  text: string,
+  fallbackPeriod = getCurrentPeriod()
+): ParsedPdfStatementResult {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const entries: ParsedPdfEntry[] = [];
+  const defaultYear = Number(fallbackPeriod.slice(0, 4)) || new Date().getFullYear();
+
+  for (const line of lines) {
+    if (
+      /^(fecha|date|detalle|descripci[oó]n|concepto|saldo|total|subtotal|p[aá]gina)/i.test(
+        line
+      )
+    ) {
+      continue;
+    }
+    const rowMatch = line.match(
+      /^(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\s+(.+?)\s+(-?\s*(?:U\$S|US\$|USD|\$)?\s*-?[\d.,]+)$/i
+    );
+    if (!rowMatch) continue;
+
+    const rawDate = rowMatch[1];
+    let fecha = `${fallbackPeriod}-10`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      fecha = rawDate;
+    } else if (/^\d{1,2}-\d{1,2}-\d{4}$/.test(rawDate)) {
+      fecha = normalizeFourDigitDate(rawDate);
+    } else if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(rawDate)) {
+      const [dd, mm, yy] = rawDate.split("/");
+      const yyyy = yy.length === 2 ? `20${yy}` : yy;
+      fecha = `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+    } else {
+      const parsedMonth = parseSpanishDayMonth(rawDate, defaultYear);
+      if (parsedMonth) fecha = parsedMonth;
+    }
+
+    let desc = rowMatch[2].trim();
+    const rawAmount = rowMatch[3].trim();
+    const moneda: Currency = /(u\$s|us\$|usd)/i.test(rawAmount) ? "USD" : "ARS";
+    const signed = parseArgentineNumber(rawAmount);
+    if (!Number.isFinite(signed) || signed === 0 || !desc) continue;
+
+    let cuotaActual: number | undefined;
+    let cantidadCuotas: number | undefined;
+    const cuotaMatch = desc.match(/^(.*?)(\d{1,2})\s*(?:de|\/)\s*(\d{1,2})$/i);
+    if (cuotaMatch && Number(cuotaMatch[3]) > 1 && Number(cuotaMatch[3]) <= 48) {
+      desc = cuotaMatch[1].trim();
+      cuotaActual = Number(cuotaMatch[2]);
+      cantidadCuotas = Number(cuotaMatch[3]);
+    }
+
+    const lower = desc.toLowerCase();
+    let entryKind: ParsedPdfEntry["entryKind"] = "MOVEMENT";
+    if (/pago de tarjeta|su pago|pago autom[aá]tico tarjeta/i.test(lower)) {
+      entryKind = "CARD_PAYMENT";
+    } else if (/impuesto|sellos|percep|iva\s*rg|db\.rg|comisi[oó]n|iibb/i.test(lower)) {
+      entryKind = "TAX_FEE";
+    } else if (/rendimiento|interes por saldo/i.test(lower)) {
+      entryKind = "YIELD";
+    }
+
+    entries.push({
+      fecha,
+      descripcion: desc,
+      monto: Math.abs(signed),
+      moneda,
+      tipo: signed > 0 && /cr[eé]dito|acredit|devoluci|rendimiento|promo|reintegro|recibid|deposito|sueldo/i.test(lower)
+        ? "INGRESO"
+        : "EGRESO",
+      metodo_pago: "CREDITO",
+      entryKind,
+      cuotaActual,
+      cantidadCuotas,
+    });
+  }
+
+  return {
+    format: "GENERIC_TEXT",
+    formatLabel: "PDF genérico (detección automática de texto)",
+    accountHolder: null,
+    statementPeriod: fallbackPeriod,
+    closingDate: null,
+    dueDate: null,
+    nextClosingDate: null,
+    nextDueDate: null,
+    declaredTotalArs: null,
+    declaredTotalUsd: null,
+    entries,
+  };
+}
+
 export function parsePdfStatementText(
   text: string,
   fallbackPeriod = getCurrentPeriod()
@@ -589,17 +726,5 @@ export function parsePdfStatementText(
   if (format === "MP_ACCOUNT") {
     return extractMpAccountStatement(text);
   }
-  return {
-    format: "GENERIC_TEXT",
-    formatLabel: "Texto / CSV genérico",
-    accountHolder: null,
-    statementPeriod: fallbackPeriod,
-    closingDate: null,
-    dueDate: null,
-    nextClosingDate: null,
-    nextDueDate: null,
-    declaredTotalArs: null,
-    declaredTotalUsd: null,
-    entries: [],
-  };
+  return parseGenericTextStatement(text, fallbackPeriod);
 }

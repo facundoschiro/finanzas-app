@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { Bot, Send, Sparkles, Terminal } from "lucide-react";
+import { Bot, FileText, Send, Sparkles, Terminal } from "lucide-react";
 import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
+import { downloadTextFile } from "@/lib/finance/browser-download";
 import { calculateUnifiedBudget } from "@/lib/finance/budget";
+import { generateFinancialRadiographyMarkdown } from "@/lib/finance/export-markdown";
 import { parseTelegramMessageText } from "@/lib/telegram/parser";
 import { formatMoney, getTodayIso } from "@/lib/utils";
 
@@ -28,7 +30,31 @@ export function TelegramAiView() {
     deleteTransaction,
     selectedPeriod,
     currentFxRate,
+    budgetSummary,
+    futureCommitments,
+    cashWallet,
+    householdFund,
+    reimbursements,
   } = useFinance();
+
+  const handleExportMarkdown = () => {
+    const md = generateFinancialRadiographyMarkdown({
+      workspace: activeWorkspace,
+      summary: budgetSummary,
+      futureCommitments,
+      cashWallet,
+      householdFund:
+        activeWorkspace.tipo === "SHARED" ? householdFund : undefined,
+      reimbursements:
+        activeWorkspace.tipo === "SHARED" ? reimbursements : undefined,
+      goals: state.savingsGoals.filter((g) => g.workspace_id === activeWorkspace.id),
+    });
+    downloadTextFile(
+      `radiografia-financiera-${selectedPeriod}.md`,
+      md,
+      "text/markdown"
+    );
+  };
 
   const [chatChannel, setChatChannel] = useState<"PRIVATE" | "GROUP">("PRIVATE");
   const [inputText, setInputText] = useState("");
@@ -355,8 +381,16 @@ export function TelegramAiView() {
               <Badge variant="success">Sin API externa</Badge>
             </div>
             <p className="leading-relaxed">
-              Usá el botón <strong>Radiografía IA (.md)</strong> del header para descargar un resumen limpio con tu matriz 2×2, cuotas futuras y pozo común. Podés traerlo acá en Antigravity y simular decisiones como compra en cuotas o viajes.
+              Descargá un resumen limpio con tu matriz 2×2, cuotas futuras, metas de ahorro y pozo común para analizar con Antigravity u otra IA.
             </p>
+            <button
+              type="button"
+              onClick={handleExportMarkdown}
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Descargar Radiografía IA (.md)
+            </button>
           </div>
 
           <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3.5 dark:border-[#1f2735] dark:bg-[#171d29]">

@@ -16,7 +16,7 @@ export default function LoginPage() {
     e.preventDefault();
     if (!supabase) {
       setStatus(
-        "Supabase aún no está configurado en .env.local. Podés usar el Modo Demo desde el inicio."
+        "Supabase aún no está configurado en .env.local. Podés continuar con guardado local desde el inicio."
       );
       return;
     }
@@ -74,7 +74,7 @@ export default function LoginPage() {
               href="/"
               className="mt-2 inline-flex items-center gap-1 font-bold text-indigo-700 underline dark:text-indigo-300"
             >
-              <Sparkles className="h-3.5 w-3.5" /> Entrar al modo demo interactivo
+              <Sparkles className="h-3.5 w-3.5" /> Continuar con guardado local (sin cuenta)
             </Link>
           </div>
         )}

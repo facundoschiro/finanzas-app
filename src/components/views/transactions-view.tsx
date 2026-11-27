@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import {
   CalendarClock,
   CheckCircle2,
-  Clock,
+  Download,
   Filter,
   Repeat,
   Search,
@@ -13,6 +13,8 @@ import {
 import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
 import { useFinance, type QuadrantFilter } from "@/context/finance-context";
+import { downloadTextFile } from "@/lib/finance/browser-download";
+import { generateTransactionsCsv } from "@/lib/finance/export-csv";
 import {
   formatDualMoney,
   formatMoney,
@@ -136,7 +138,7 @@ function RecurringTemplateRow({
           type="button"
           onClick={onDelete}
           className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-          title="Eliminar plantilla recurrente"
+          title="Dejar de repetir para siempre (elimina la plantilla)"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -152,11 +154,11 @@ export function TransactionsView() {
     selectedPeriod,
     currentFxRate,
     savingsSummary,
+    budgetSummary,
     transactionsQuadrantFilter,
     setTransactionsQuadrantFilter,
     toggleTransactionNecesario,
     deleteTransaction,
-    confirmPendingTransaction,
     confirmRecurringTemplateForPeriod,
     deleteRecurringTemplate,
   } = useFinance();
@@ -166,6 +168,7 @@ export function TransactionsView() {
   const quadrant = transactionsQuadrantFilter;
   const setQuadrant = setTransactionsQuadrantFilter;
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | "ARS" | "USD">("ALL");
+  const [showRecurringManager, setShowRecurringManager] = useState(false);
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
@@ -194,21 +197,26 @@ export function TransactionsView() {
     [state.transactions, activeWorkspace.id, selectedPeriod]
   );
 
-  // Plantillas fijas del workspace que todavía no fueron confirmadas este mes
-  const pendingTemplates = useMemo(() => {
-    const confirmedNames = new Set(
-      monthTransactions.map((t) => t.descripcion.trim().toLowerCase())
-    );
-    return state.recurringTemplates.filter(
-      (tpl) =>
-        tpl.workspace_id === activeWorkspace.id &&
-        tpl.activo &&
-        !confirmedNames.has(tpl.descripcion.trim().toLowerCase())
-    );
-  }, [state.recurringTemplates, activeWorkspace.id, monthTransactions]);
+  // Plantillas activas del workspace y las que todavía faltan confirmar este mes
+  const wsTemplates = useMemo(
+    () =>
+      state.recurringTemplates.filter(
+        (tpl) => tpl.workspace_id === activeWorkspace.id && tpl.activo
+      ),
+    [state.recurringTemplates, activeWorkspace.id]
+  );
 
-  const pendingRecurring = monthTransactions.filter(
-    (t) => t.estado === "PENDIENTE"
+  const confirmedTemplateNames = useMemo(
+    () => new Set(monthTransactions.map((t) => t.descripcion.trim().toLowerCase())),
+    [monthTransactions]
+  );
+
+  const pendingTemplates = useMemo(
+    () =>
+      wsTemplates.filter(
+        (tpl) => !confirmedTemplateNames.has(tpl.descripcion.trim().toLowerCase())
+      ),
+    [wsTemplates, confirmedTemplateNames]
   );
 
   const filtered = useMemo(() => {
@@ -239,18 +247,18 @@ export function TransactionsView() {
 
   return (
     <div className="space-y-5">
-      {/* PLANTILLAS RECURRENTES PENDIENTES DEL PERÍODO (Sueldo en USD + Gastos Fijos) */}
+      {/* FIJOS DEL MES PARA CONFIRMAR (Plantillas recurrentes) */}
       {pendingTemplates.length > 0 && (
         <Card className="border-indigo-200 bg-indigo-50/40 dark:border-indigo-800/70 dark:bg-indigo-950/20">
           <CardHeader className="pb-2">
             <div className="flex items-center gap-2">
               <Repeat className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
               <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Plantillas recurrentes pendientes para {formatPeriodLabel(selectedPeriod)} ({pendingTemplates.length})
+                Fijos del mes para confirmar — {formatPeriodLabel(selectedPeriod)} ({pendingTemplates.length})
               </h3>
             </div>
             <p className="text-xs text-[#49505b] dark:text-[#9ca3af]">
-              Confirmalas con un clic o ajustá el monto si cambió por inflación (se muestra su equivalente en la otra moneda en vivo).
+              Confirmalos con un clic (podés ajustar el monto si aumentó). El ícono de borrar elimina la plantilla para siempre.
             </p>
           </CardHeader>
           <CardContent className="space-y-2">
@@ -280,52 +288,6 @@ export function TransactionsView() {
         </Card>
       )}
 
-      {/* PENDIENTES DE CONFIRMAR (Pre-cargados el día 1) */}
-      {pendingRecurring.length > 0 && (
-        <Card className="border-amber-200 bg-amber-50/50 dark:border-amber-800/70 dark:bg-amber-950/25">
-          <CardHeader className="pb-2">
-            <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              <h3 className="text-sm font-bold text-amber-950 dark:text-amber-200">
-                Gastos fijos pendientes de confirmar ({pendingRecurring.length})
-              </h3>
-            </div>
-            <p className="text-xs text-amber-800 dark:text-amber-300/90">
-              Confirmalos cuando se debiten de tu cuenta.
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {pendingRecurring.map((tx) => (
-              <div
-                key={tx.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 dark:border-amber-900/60 dark:bg-[#11161f]"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                    {tx.descripcion}
-                  </p>
-                  <p className="font-mono-num text-xs text-[#747b88] dark:text-[#9ca3af]">
-                    {tx.fecha} · {tx.metodo_pago}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="font-mono-num text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                    {formatMoney(tx.monto, tx.moneda)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => confirmPendingTransaction(tx.id)}
-                    className="flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirmar
-                  </button>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
       {/* LIBRO DIARIO DE MOVIMIENTOS */}
       <Card>
         <CardHeader className="pb-3">
@@ -338,13 +300,97 @@ export function TransactionsView() {
                 Espacio: {activeWorkspace.nombre} / {selectedPeriod}
               </p>
             </div>
-            <ReconcileLaunchButton
-              source="MERCADO_PAGO"
-              label="Importar PDF / Resumen MP"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {wsTemplates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowRecurringManager(!showRecurringManager)}
+                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    showRecurringManager
+                      ? "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200"
+                      : "border-[#e2dfd6] bg-white text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+                  }`}
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  Recurrentes activos ({wsTemplates.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const csv = generateTransactionsCsv({
+                    transactions: state.transactions.filter(
+                      (t) => t.workspace_id === activeWorkspace.id
+                    ),
+                    installmentItems: budgetSummary.gastosDelMes,
+                    categories: state.categories,
+                    period: selectedPeriod,
+                  });
+                  downloadTextFile(
+                    `movimientos-${activeWorkspace.tipo.toLowerCase()}-${selectedPeriod}.csv`,
+                    csv,
+                    "text/csv"
+                  );
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#faf9f6] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+                title="Exportar movimientos a CSV"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Exportar CSV
+              </button>
+              <ReconcileLaunchButton
+                source="MERCADO_PAGO"
+                label="Importar PDF / Excel"
+              />
+            </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {showRecurringManager && wsTemplates.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-800/60 dark:bg-indigo-950/20">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                  Plantillas recurrentes activas ({wsTemplates.length})
+                </p>
+                <span className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                  Si dejás de repetir una plantilla, no vuelve a aparecer en próximos meses (no borra lo ya guardado).
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {wsTemplates.map((tpl) => {
+                  const confirmed = confirmedTemplateNames.has(
+                    tpl.descripcion.trim().toLowerCase()
+                  );
+                  return (
+                    <div
+                      key={tpl.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                          {tpl.descripcion}
+                        </span>
+                        <Badge variant={confirmed ? "success" : "warning"}>
+                          {confirmed ? "Confirmado este mes" : "Pendiente"}
+                        </Badge>
+                        <span className="font-mono-num text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                          {formatMoney(tpl.monto, tpl.moneda)} · Día {tpl.dia_habitual}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deleteRecurringTemplate(tpl.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" /> Dejar de repetir
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             <div className="relative">
               <Search className="absolute top-2.5 left-3 h-4 w-4 text-[#747b88] dark:text-[#6b7280]" />

@@ -4,25 +4,24 @@ import React, { useState } from "react";
 import {
   ArrowRightLeft,
   Banknote,
+  BarChart3,
   Bot,
+  CheckCircle2,
   CreditCard,
-  Download,
-  FileText,
   Home,
   LayoutDashboard,
   ListOrdered,
+  Menu,
   Moon,
   PiggyBank,
   Plus,
   RefreshCw,
   Settings,
   Sun,
-  TrendingUp,
   User,
   X,
 } from "lucide-react";
 import { KpiAndChartsSection } from "@/components/dashboard/kpi-and-charts";
-import { PersonalSavingsCard } from "@/components/dashboard/personal-savings-card";
 import { SharedCouplePanel } from "@/components/dashboard/shared-couple-panel";
 import {
   CashArqueoModal,
@@ -30,7 +29,6 @@ import {
   SharedContributionModal,
 } from "@/components/modals/quick-modals";
 import { StatementReconcilerModal } from "@/components/modals/statement-reconciler-modal";
-import { Badge } from "@/components/ui/primitives";
 import { CardsView } from "@/components/views/cards-view";
 import { HistoryView } from "@/components/views/history-view";
 import { SavingsView } from "@/components/views/savings-view";
@@ -38,19 +36,7 @@ import { SettingsView } from "@/components/views/settings-view";
 import { TelegramAiView } from "@/components/views/telegram-ai-view";
 import { TransactionsView } from "@/components/views/transactions-view";
 import { useFinance, type NavTab } from "@/context/finance-context";
-import { generateTransactionsCsv } from "@/lib/finance/export-csv";
-import { generateFinancialRadiographyMarkdown } from "@/lib/finance/export-markdown";
 import { formatMoney } from "@/lib/utils";
-
-function triggerDownload(filename: string, content: string, mimeType: string) {
-  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export function AppShell() {
   const {
@@ -68,69 +54,41 @@ export function AppShell() {
     latestRatesMap,
     ratesLoading,
     refreshLiveRates,
-    budgetSummary,
-    futureCommitments,
     cashWallet,
-    householdFund,
-    reimbursements,
     lastAlertMessage,
     clearAlertMessage,
+    quickTxModalOpen,
+    quickTxPreset,
+    openQuickTxModal,
+    closeQuickTxModal,
+    lastSuccessToast,
+    clearSuccessToast,
   } = useFinance();
 
   const tab = activeNavTab;
   const setTab = setActiveNavTab;
-  const [txModalOpen, setTxModalOpen] = useState(false);
   const [aporteModalOpen, setAporteModalOpen] = useState(false);
   const [arqueoModalOpen, setArqueoModalOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   const navItems: Array<{
     id: NavTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: "dashboard", label: "Panorama", icon: LayoutDashboard },
-    { id: "savings", label: "Ahorros", icon: PiggyBank },
-    { id: "history", label: "Histórico", icon: TrendingUp },
+    { id: "dashboard", label: "Inicio", icon: LayoutDashboard },
     { id: "transactions", label: "Movimientos", icon: ListOrdered },
+    { id: "savings", label: "Ahorros", icon: PiggyBank },
     { id: "cards", label: "Tarjetas", icon: CreditCard },
+    { id: "history", label: "Análisis", icon: BarChart3 },
     { id: "telegram", label: "Bot & IA", icon: Bot },
     { id: "settings", label: "Ajustes", icon: Settings },
   ];
 
-  const handleExportMarkdown = () => {
-    const md = generateFinancialRadiographyMarkdown({
-      workspace: activeWorkspace,
-      summary: budgetSummary,
-      futureCommitments,
-      cashWallet,
-      householdFund:
-        activeWorkspace.tipo === "SHARED" ? householdFund : undefined,
-      reimbursements:
-        activeWorkspace.tipo === "SHARED" ? reimbursements : undefined,
-      goals: state.savingsGoals.filter((g) => g.workspace_id === activeWorkspace.id),
-    });
-    triggerDownload(
-      `radiografia-financiera-${selectedPeriod}.md`,
-      md,
-      "text/markdown"
-    );
-  };
-
-  const handleExportCsv = () => {
-    const csv = generateTransactionsCsv({
-      transactions: state.transactions.filter(
-        (t) => t.workspace_id === activeWorkspace.id
-      ),
-      installmentItems: budgetSummary.gastosDelMes,
-      categories: state.categories,
-      period: selectedPeriod,
-    });
-    triggerDownload(
-      `movimientos-${activeWorkspace.tipo.toLowerCase()}-${selectedPeriod}.csv`,
-      csv,
-      "text/csv"
-    );
-  };
+  const primaryMobileNav = navItems.slice(0, 4);
+  const secondaryMobileNav = navItems.slice(4);
+  const isMoreTabActive = secondaryMobileNav.some((item) => item.id === tab);
+  const hasSharedWorkspace = state.workspaces.some((w) => w.tipo === "SHARED");
 
   const partnerNames = state.members
     .filter((m) => m.workspace_id === activeWorkspace.id)
@@ -154,13 +112,13 @@ export function AppShell() {
               <p className="flex items-center gap-1.5 truncate text-[11px] text-[#747b88] dark:text-[#9ca3af]">
                 <span
                   className={`inline-block h-1.5 w-1.5 rounded-full ${
-                    state.mode === "demo" ? "bg-amber-500" : "bg-emerald-500"
+                    state.mode === "demo" ? "bg-sky-500" : "bg-emerald-500"
                   }`}
                 />
                 {activeWorkspace.tipo === "SHARED" && partnerNames
                   ? partnerNames
                   : state.mode === "demo"
-                    ? "Demo interactiva"
+                    ? "Guardado en este navegador"
                     : "Conectado a Supabase"}
               </p>
             </div>
@@ -189,11 +147,11 @@ export function AppShell() {
           })}
         </nav>
 
-        {/* BILLETERA EFECTIVO, DÓLAR & MODO OSCURO EN SIDEBAR */}
+        {/* BILLETERA EFECTIVO & DÓLAR EN SIDEBAR */}
         <div className="space-y-2.5 border-t border-[#e2dfd6] p-4 dark:border-[#1f2735]">
           <div className="rounded-xl border border-[#e2dfd6] bg-[#f5f4f0]/75 p-3 dark:border-[#1f2735] dark:bg-[#171d29]">
             <div className="flex items-center justify-between text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
-              <span>Efectivo teórico</span>
+              <span>Efectivo en billetera</span>
               <button
                 type="button"
                 onClick={() => setArqueoModalOpen(true)}
@@ -230,25 +188,6 @@ export function AppShell() {
               {latestRatesMap.OFICIAL.toLocaleString("es-AR")}
             </p>
           </div>
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
-            className="flex w-full items-center justify-between rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3]/70 hover:text-[#111318] dark:border-[#1f2735] dark:bg-[#171d29] dark:text-[#9ca3af] dark:hover:bg-[#1f2735] dark:hover:text-[#f3f4f6]"
-          >
-            <span className="flex items-center gap-2">
-              {theme === "dark" ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
-              ) : (
-                <Moon className="h-3.5 w-3.5 text-indigo-600" />
-              )}
-              {theme === "dark" ? "Modo claro" : "Modo oscuro"}
-            </span>
-            <span className="rounded-md border border-[#e2dfd6] px-1.5 py-0.5 text-[10px] font-medium dark:border-[#2a3446]">
-              {theme === "dark" ? "Oscuro" : "Claro"}
-            </span>
-          </button>
         </div>
       </aside>
 
@@ -318,54 +257,26 @@ export function AppShell() {
               </div>
             </div>
 
-            {/* Acciones rápidas + Switch Modo Oscuro */}
+            {/* Acciones rápidas + Switch Modo Oscuro único */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
-                onClick={() => setTxModalOpen(true)}
+                onClick={() => openQuickTxModal()}
                 className="flex items-center gap-1.5 rounded-xl bg-[#111318] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
               >
                 <Plus className="h-4 w-4" /> Movimiento
               </button>
 
-              <button
-                type="button"
-                onClick={() => setAporteModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
-              >
-                <ArrowRightLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Aportar Fondo</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setArqueoModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3]/60 dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db] dark:hover:bg-[#171d29]"
-                title="Cuadrar efectivo físico en billetera"
-              >
-                <Banknote className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span className="hidden md:inline">Arqueo</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExportMarkdown}
-                className="flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950"
-                title="Descargar Radiografía Markdown para analizar con Antigravity u otra IA"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Radiografía IA (.md)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="flex items-center gap-1 rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#eceae3]/60 dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db] dark:hover:bg-[#171d29]"
-                title="Exportar movimientos a CSV"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">CSV</span>
-              </button>
+              {hasSharedWorkspace && (
+                <button
+                  type="button"
+                  onClick={() => setAporteModalOpen(true)}
+                  className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950"
+                >
+                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Aportar Fondo</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -384,6 +295,84 @@ export function AppShell() {
           </div>
         </header>
 
+        {/* TIRA COMPACTA MOBILE: EFECTIVO + DÓLAR */}
+        <div className="grid grid-cols-2 gap-2 px-4 pt-3 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setArqueoModalOpen(true)}
+            className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-left transition hover:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f]"
+          >
+            <div className="min-w-0">
+              <span className="block text-[10px] font-medium text-[#747b88] dark:text-[#9ca3af]">
+                Efectivo en billetera
+              </span>
+              <span className="font-mono-num block truncate text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                {formatMoney(cashWallet.saldoTeoricoArs, "ARS")}
+              </span>
+            </div>
+            <Banknote className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => refreshLiveRates()}
+            className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-left transition hover:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f]"
+            title="Tocar para actualizar cotización"
+          >
+            <div className="min-w-0">
+              <span className="block text-[10px] font-medium text-[#747b88] dark:text-[#9ca3af]">
+                Dólar {activeWorkspace.tipo_dolar_referencia} (Blue $
+                {latestRatesMap.BLUE.toLocaleString("es-AR")})
+              </span>
+              <span className="font-mono-num block truncate text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                ${latestRatesMap[activeWorkspace.tipo_dolar_referencia].toLocaleString("es-AR")}
+              </span>
+            </div>
+            <RefreshCw
+              className={`h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 ${
+                ratesLoading ? "animate-spin" : ""
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* TOAST DE CONFIRMACIÓN */}
+        {lastSuccessToast && (
+          <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-950 lg:mx-6 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-200">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              {lastSuccessToast.message}
+            </span>
+            <div className="flex items-center gap-2">
+              {lastSuccessToast.actionLabel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (lastSuccessToast.actionPeriod) {
+                      setSelectedPeriod(lastSuccessToast.actionPeriod);
+                    }
+                    if (lastSuccessToast.actionTab) {
+                      setTab(lastSuccessToast.actionTab);
+                    }
+                    clearSuccessToast();
+                  }}
+                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#0a0d12]"
+                >
+                  {lastSuccessToast.actionLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearSuccessToast}
+                className="rounded-lg p-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+                aria-label="Cerrar aviso"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* BANNER ALERTA 80% TIEMPO REAL */}
         {lastAlertMessage && (
           <div className="mx-4 mt-4 flex items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 lg:mx-6 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-200">
@@ -398,26 +387,11 @@ export function AppShell() {
           </div>
         )}
 
-        {/* BANNER MODO DEMO */}
-        {state.mode === "demo" && tab === "dashboard" && (
-          <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-4 py-2.5 text-xs text-[#49505b] lg:mx-6 dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#9ca3af]">
-            <span>
-              <strong className="text-[#111318] dark:text-[#f3f4f6]">
-                Modo demo activo:
-              </strong>{" "}
-              podés cargar gastos, alternar entre tu espacio personal y el espacio compartido en pareja, o simular el bot de Telegram. Todo persiste en este navegador hasta que configures{" "}
-              <code className="font-mono text-[11px]">.env.local</code>.
-            </span>
-            <Badge variant="info">DolarApi en vivo lista</Badge>
-          </div>
-        )}
-
         {/* VIEW ROUTER */}
         <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 lg:p-6">
           {tab === "dashboard" && (
             <>
               <KpiAndChartsSection />
-              <PersonalSavingsCard />
               <SharedCouplePanel />
             </>
           )}
@@ -430,17 +404,79 @@ export function AppShell() {
         </main>
       </div>
 
-      {/* BOTTOM NAVIGATION MOBILE */}
-      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-7 border-t border-[#e2dfd6] bg-white/95 py-1.5 backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
-        {navItems.map((item) => {
+      {/* DRAWER "MÁS" EN MOBILE */}
+      {mobileMoreOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/40 backdrop-blur-[1px] lg:hidden"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full space-y-2 rounded-t-2xl border-t border-[#e2dfd6] bg-white p-4 pb-6 dark:border-[#1f2735] dark:bg-[#11161f]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-xs font-bold text-[#747b88] dark:text-[#9ca3af]">
+                Más herramientas
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="rounded-lg p-1 text-[#747b88]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {secondaryMobileNav.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTab(item.id);
+                    setMobileMoreOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-sm font-semibold transition ${
+                    active
+                      ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                      : "bg-[#faf9f6] text-[#111318] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {item.label === "Análisis" ? "Análisis y Gráficos" : item.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setArqueoModalOpen(true);
+              }}
+              className="flex w-full items-center gap-3 rounded-xl bg-emerald-50 px-3.5 py-3 text-sm font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+            >
+              <Banknote className="h-4 w-4" />
+              Arqueo de Efectivo
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* BOTTOM NAVIGATION MOBILE (5 ÍTEMS LIMPIOS) */}
+      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-5 border-t border-[#e2dfd6] bg-white/95 py-1.5 backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
+        {primaryMobileNav.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[9px] font-semibold sm:text-[10px] ${
+              onClick={() => {
+                setTab(item.id);
+                setMobileMoreOpen(false);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[10px] font-semibold tracking-tight ${
                 active
                   ? "text-[#111318] dark:text-[#f3f4f6]"
                   : "text-[#747b88] dark:text-[#6b7280]"
@@ -455,12 +491,29 @@ export function AppShell() {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setMobileMoreOpen(!mobileMoreOpen)}
+          className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[10px] font-semibold tracking-tight ${
+            isMoreTabActive || mobileMoreOpen
+              ? "text-[#111318] dark:text-[#f3f4f6]"
+              : "text-[#747b88] dark:text-[#6b7280]"
+          }`}
+        >
+          <Menu
+            className={`h-4 w-4 ${
+              isMoreTabActive ? "text-emerald-600 dark:text-emerald-400" : ""
+            }`}
+          />
+          <span>Más</span>
+        </button>
       </nav>
 
       {/* MODALES */}
       <QuickTransactionModal
-        open={txModalOpen}
-        onClose={() => setTxModalOpen(false)}
+        open={quickTxModalOpen}
+        onClose={closeQuickTxModal}
+        initialPreset={quickTxPreset}
       />
       <SharedContributionModal
         open={aporteModalOpen}

@@ -1,23 +1,45 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { Download, FileText, Plus, RefreshCw, Save, Tag, Trash2 } from "lucide-react";
 import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
+import { downloadTextFile } from "@/lib/finance/browser-download";
+import { generateTransactionsCsv } from "@/lib/finance/export-csv";
+import { generateFinancialRadiographyMarkdown } from "@/lib/finance/export-markdown";
 import type { ExchangeRateType } from "@/types/finance";
 
 const inputClass =
   "w-full rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-sm text-[#111318] focus:border-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6] dark:focus:border-emerald-400";
 
+const CATEGORY_COLORS = [
+  "#059669",
+  "#0284c7",
+  "#4f46e5",
+  "#d97706",
+  "#e11d48",
+  "#7c3aed",
+  "#0d9488",
+  "#475569",
+];
+
 export function SettingsView() {
   const {
     state,
     activeWorkspace,
+    selectedPeriod,
+    budgetSummary,
+    futureCommitments,
+    cashWallet,
+    householdFund,
+    reimbursements,
     updateWorkspaceConfig,
     updateMemberContributionPct,
     updateProfileTelegramId,
     addKeywordRule,
     deleteKeywordRule,
+    addCategory,
+    deleteCategory,
     resetDemoData,
   } = useFinance();
 
@@ -40,6 +62,11 @@ export function SettingsView() {
   const [kwCatId, setKwCatId] = useState(state.categories[0]?.id ?? "");
   const [kwFijo, setKwFijo] = useState(false);
   const [kwNecesario, setKwNecesario] = useState(true);
+
+  const [catName, setCatName] = useState("");
+  const [catColor, setCatColor] = useState(CATEGORY_COLORS[0]);
+  const [catFijo, setCatFijo] = useState(false);
+  const [catNecesario, setCatNecesario] = useState(true);
 
   useEffect(() => {
     setPctAhorro(String(activeWorkspace.pct_ahorro));
@@ -85,7 +112,59 @@ export function SettingsView() {
   const wsRules = state.keywordRules.filter(
     (r) => r.workspace_id === activeWorkspace.id
   );
+  const visibleCategories = state.categories.filter(
+    (c) => c.workspace_id === null || c.workspace_id === activeWorkspace.id
+  );
   const catMap = new Map(state.categories.map((c) => [c.id, c.nombre]));
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catName.trim()) return;
+    const created = await addCategory({
+      nombre: catName.trim(),
+      color: catColor,
+      es_fijo_default: catFijo,
+      es_necesario_default: catNecesario,
+    });
+    if (created) {
+      setCatName("");
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csv = generateTransactionsCsv({
+      transactions: state.transactions.filter(
+        (t) => t.workspace_id === activeWorkspace.id
+      ),
+      installmentItems: budgetSummary.gastosDelMes,
+      categories: state.categories,
+      period: selectedPeriod,
+    });
+    downloadTextFile(
+      `movimientos-${activeWorkspace.tipo.toLowerCase()}-${selectedPeriod}.csv`,
+      csv,
+      "text/csv"
+    );
+  };
+
+  const handleExportMarkdown = () => {
+    const md = generateFinancialRadiographyMarkdown({
+      workspace: activeWorkspace,
+      summary: budgetSummary,
+      futureCommitments,
+      cashWallet,
+      householdFund:
+        activeWorkspace.tipo === "SHARED" ? householdFund : undefined,
+      reimbursements:
+        activeWorkspace.tipo === "SHARED" ? reimbursements : undefined,
+      goals: state.savingsGoals.filter((g) => g.workspace_id === activeWorkspace.id),
+    });
+    downloadTextFile(
+      `radiografia-financiera-${selectedPeriod}.md`,
+      md,
+      "text/markdown"
+    );
+  };
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -239,10 +318,18 @@ export function SettingsView() {
               {state.mode === "demo" && (
                 <button
                   type="button"
-                  onClick={resetDemoData}
-                  className="flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2.5 text-xs font-semibold text-[#49505b] hover:bg-[#f5f4f0] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db] dark:hover:bg-[#1f2735]"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "¿Seguro que querés borrar todos los datos guardados en este navegador y empezar en cero?"
+                      )
+                    ) {
+                      resetDemoData();
+                    }
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-800/70 dark:bg-[#171d29] dark:text-rose-300 dark:hover:bg-rose-950/40"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> Reset demo
+                  <RefreshCw className="h-3.5 w-3.5" /> Borrar datos locales
                 </button>
               )}
             </div>
@@ -345,6 +432,137 @@ export function SettingsView() {
               ))
             )}
           </div>
+        </CardContent>
+      </Card>
+
+      {/* GESTOR DE CATEGORÍAS PERSONALIZADAS */}
+      <Card className="lg:col-span-6">
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Tag className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Categorías ({visibleCategories.length})
+            </h3>
+          </div>
+          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+            Sumá rubros propios para clasificar movimientos en {activeWorkspace.nombre}
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form
+            onSubmit={handleAddCategory}
+            className="space-y-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                required
+                placeholder="Ej: Gimnasio, Mascotas, Educación..."
+                value={catName}
+                onChange={(e) => setCatName(e.target.value)}
+                className="flex-1 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs text-[#111318] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#f3f4f6]"
+              />
+              <div className="flex items-center gap-1">
+                {CATEGORY_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`Color ${c}`}
+                    onClick={() => setCatColor(c)}
+                    className={`h-5 w-5 rounded-full transition ${
+                      catColor === c
+                        ? "ring-2 ring-[#111318] ring-offset-2 dark:ring-white dark:ring-offset-[#171d29]"
+                        : "opacity-75 hover:opacity-100"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3 text-xs text-[#49505b] dark:text-[#d1d5db]">
+                <label className="flex items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={catFijo}
+                    onChange={(e) => setCatFijo(e.target.checked)}
+                  />
+                  Fijo por defecto
+                </label>
+                <label className="flex items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={catNecesario}
+                    onChange={(e) => setCatNecesario(e.target.checked)}
+                  />
+                  Necesario por defecto
+                </label>
+              </div>
+              <button
+                type="submit"
+                className="flex items-center gap-1 rounded-lg bg-[#111318] px-3 py-1.5 text-xs font-semibold text-white dark:bg-emerald-500 dark:text-[#0a0d12]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Crear categoría
+              </button>
+            </div>
+          </form>
+
+          <div className="flex flex-wrap gap-2">
+            {visibleCategories.map((cat) => (
+              <div
+                key={cat.id}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-1.5 text-xs dark:border-[#2a3446] dark:bg-[#171d29]"
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: cat.color }}
+                />
+                <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                  {cat.nombre}
+                </span>
+                {cat.workspace_id !== null && (
+                  <button
+                    type="button"
+                    aria-label={`Eliminar categoría ${cat.nombre}`}
+                    onClick={() => deleteCategory(cat.id)}
+                    className="ml-0.5 rounded p-0.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* EXPORTAR DATOS */}
+      <Card className="lg:col-span-6">
+        <CardHeader>
+          <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+            Exportar datos ({selectedPeriod})
+          </h3>
+          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+            Descargá tus movimientos en planilla o un informe completo en Markdown para analizar con IA
+          </p>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="flex items-center gap-2 rounded-xl border border-[#e2dfd6] bg-white px-4 py-2.5 text-xs font-semibold text-[#111318] transition hover:bg-[#faf9f6] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+          >
+            <Download className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            Exportar movimientos (.csv)
+          </button>
+          <button
+            type="button"
+            onClick={handleExportMarkdown}
+            className="flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+          >
+            <FileText className="h-4 w-4" />
+            Radiografía IA (.md)
+          </button>
         </CardContent>
       </Card>
     </div>

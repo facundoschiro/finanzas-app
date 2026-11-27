@@ -189,13 +189,16 @@ export function reconcileParsedPdfEntries(params: {
     const totalYield = Number(
       yieldEntries.reduce((acc, e) => acc + e.monto, 0).toFixed(2)
     );
+    const isMp = parsed.format === "MP_ACCOUNT";
     effectiveEntries.push({
       fecha: yieldEntries[yieldEntries.length - 1].fecha,
-      descripcion: `Rendimientos Mercado Pago (${yieldEntries.length} acreditaciones)`,
+      descripcion: isMp
+        ? `Rendimientos Mercado Pago (${yieldEntries.length} acreditaciones)`
+        : `Rendimientos / Intereses (${yieldEntries.length} acreditaciones)`,
       monto: totalYield,
-      moneda: "ARS",
+      moneda: yieldEntries[0].moneda ?? "ARS",
       tipo: "INGRESO",
-      metodo_pago: "MERCADO_PAGO",
+      metodo_pago: isMp ? "MERCADO_PAGO" : yieldEntries[0].metodo_pago,
       entryKind: "MOVEMENT",
       reasonHint: `${yieldEntries.length} rendimientos diarios consolidados`,
     });
@@ -326,8 +329,10 @@ export function reconcileParsedPdfEntries(params: {
       cantidadCuotas: entry.cantidadCuotas,
       reasonHint:
         entry.reasonHint ??
-        (/retiro de dinero/i.test(entry.descripcion)
-          ? "Extracción a billetera de efectivo (ignorala si ya usás Arqueo)"
+        (/retiro de dinero|extracc?i[oó]n|dep[oó]sito de efectivo/i.test(
+          entry.descripcion
+        )
+          ? "Movimiento de efectivo (ignorá si ya usás Arqueo)"
           : undefined),
       matchedTransactionId: match?.id,
       matchedDescripcion: match?.descripcion,

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
+  Columns3,
   FileSpreadsheet,
   FileUp,
   Loader2,
@@ -11,7 +12,11 @@ import {
 } from "lucide-react";
 import { Badge, Modal } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
-import type { ParsedPdfStatementResult } from "@/lib/finance/pdf-statement-parser";
+import type {
+  ColumnMapping,
+  ParsedPdfStatementResult,
+} from "@/lib/finance/pdf-statement-parser";
+import { parseRowsWithColumnMapping } from "@/lib/finance/spreadsheet-statement-parser";
 import {
   buildSampleStatementForPeriod,
   parseAndReconcileStatement,
@@ -54,6 +59,8 @@ export function StatementReconcilerModal() {
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [consolidateYields, setConsolidateYields] = useState(true);
   const [consolidateTolls, setConsolidateTolls] = useState(true);
+  const [columnMapping, setColumnMapping] = useState<ColumnMapping | null>(null);
+  const [showColumnMapper, setShowColumnMapper] = useState(false);
 
   const [lines, setLines] = useState<ReconciledStatementLine[]>([]);
   const [loadingPdf, setLoadingPdf] = useState(false);
@@ -105,16 +112,26 @@ export function StatementReconcilerModal() {
     setParsedPdf(parsed);
     setErrorMsg(null);
     setFeedback(null);
+    setColumnMapping(parsed.spreadsheetPreview?.detectedMapping ?? null);
+    setShowColumnMapper(Boolean(parsed.needsColumnMapping));
 
-    const nextSource =
-      parsed.format === "MP_ACCOUNT" ? "MERCADO_PAGO" : "CREDIT_CARD";
+    const isBankAccount =
+      parsed.format === "MP_ACCOUNT" ||
+      parsed.format === "SANTANDER_ACCOUNT_EXCEL" ||
+      (parsed.format === "GENERIC_SPREADSHEET" &&
+        parsed.spreadsheetPreview?.detectedMapping.sourceKind === "BANK_ACCOUNT");
+
+    const nextSource = isBankAccount ? "MERCADO_PAGO" : "CREDIT_CARD";
     setSourceType(nextSource);
 
     const nextPeriod = parsed.statementPeriod ?? selectedPeriod;
     setTargetPeriod(nextPeriod);
 
     // Preseleccionar tarjeta coincidente por nombre si existe
-    if (parsed.format === "SANTANDER_VISA") {
+    if (
+      parsed.format === "SANTANDER_VISA" ||
+      parsed.format === "SANTANDER_VISA_EXCEL"
+    ) {
       const matchCard = wsCards.find((c) => /visa|santander/i.test(c.nombre));
       if (matchCard) setCardId(matchCard.id);
     } else if (parsed.format === "MP_CREDIT_CARD") {
@@ -125,44 +142,59 @@ export function StatementReconcilerModal() {
     rebuildFromParsedPdf(parsed, consolidateYields, consolidateTolls, nextPeriod);
   };
 
+  const handleApplyManualMapping = () => {
+    if (!parsedPdf?.rawRows || !parsedPdf.spreadsheetPreview || !columnMapping) {
+      return;
+    }
+    const remapped = parseRowsWithColumnMapping({
+      rows: parsedPdf.rawRows,
+      headerRowIndex: parsedPdf.spreadsheetPreview.headerRowIndex,
+      mapping: columnMapping,
+      sheetName: parsedPdf.spreadsheetPreview.sheetName,
+      fallbackPeriod: targetPeriod,
+      userFullName: state.currentUser.nombre,
+      formatLabel: parsedPdf.formatLabel,
+    });
+    setParsedPdf(remapped);
+    setSourceType(
+      columnMapping.sourceKind === "BANK_ACCOUNT" ? "MERCADO_PAGO" : "CREDIT_CARD"
+    );
+    rebuildFromParsedPdf(remapped, consolidateYields, consolidateTolls, targetPeriod);
+    if (!remapped.needsColumnMapping) {
+      setShowColumnMapper(false);
+    }
+  };
+
   const handleFileUpload = async (file: File) => {
     setErrorMsg(null);
     setFeedback(null);
+    setLoadingPdf(true);
 
-    if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
-      setLoadingPdf(true);
-      try {
-        const fd = new FormData();
-        fd.append("file", file);
-        fd.append("fallbackPeriod", selectedPeriod);
-        const res = await fetch("/api/statements/parse-pdf", {
-          method: "POST",
-          body: fd,
-        });
-        const json = (await res.json()) as {
-          fileName?: string;
-          parsed?: ParsedPdfStatementResult;
-          error?: string;
-        };
-        if (!res.ok || !json.parsed) {
-          setErrorMsg(json.error ?? "No se pudo leer el archivo PDF.");
-          return;
-        }
-        applyParsedPdfResult(json.fileName ?? file.name, json.parsed);
-      } catch {
-        setErrorMsg("Error de red al analizar el archivo PDF.");
-      } finally {
-        setLoadingPdf(false);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("fallbackPeriod", selectedPeriod);
+      fd.append("userFullName", state.currentUser.nombre);
+
+      const res = await fetch("/api/statements/parse", {
+        method: "POST",
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        fileName?: string;
+        parsed?: ParsedPdfStatementResult;
+        error?: string;
+      };
+      if (!res.ok || !json.parsed) {
+        setErrorMsg(json.error ?? "No se pudo leer el archivo subido.");
+        return;
       }
-      return;
+      applyParsedPdfResult(json.fileName ?? file.name, json.parsed);
+    } catch {
+      setErrorMsg("Error de red al analizar el archivo.");
+    } finally {
+      setLoadingPdf(false);
     }
-
-    // CSV o TXT
-    const text = await file.text();
-    setUploadedFileName(file.name);
-    setParsedPdf(null);
-    setRawText(text);
-    analyzeRawText(text);
   };
 
   const analyzeRawText = (textOverride?: string) => {
@@ -226,12 +258,12 @@ export function StatementReconcilerModal() {
     <Modal
       open={reconcileModalOpen}
       onClose={closeReconcileModal}
-      title="Mesa de conciliación de resumen (PDF / CSV)"
-      subtitle="Subí un resumen en PDF (banco o billetera) o CSV para revisar coincidencias y faltantes antes de guardar"
+      title="Mesa de conciliación de resumen (PDF / Excel / CSV)"
+      subtitle="Subí un resumen cerrado, últimos consumos en curso o movimientos de cuenta de cualquier banco para conciliar sin duplicados"
       maxWidthClass="sm:max-w-4xl"
     >
       <div className="space-y-4">
-        {/* ZONA DE CARGA DIRECTA DE PDF + DEMO CSV */}
+        {/* ZONA DE CARGA DIRECTA DE PDF / EXCEL / CSV */}
         <div className="rounded-2xl border border-dashed border-[#c9c4b8] bg-[#faf9f6] p-4 dark:border-[#2a3446] dark:bg-[#171d29]">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -244,20 +276,20 @@ export function StatementReconcilerModal() {
               </div>
               <div>
                 <p className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                  Subí tu archivo PDF del banco o Mercado Pago
+                  Subí tu archivo PDF, Excel (.xlsx/.xls) o CSV
                 </p>
                 <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                  Detecta fechas, cuotas (X de Y), consumos en USD, impuestos/sellos y filtra transferencias propias.
+                  Compatible con Santander (consumos, resumen y cuenta), Mercado Pago y planillas genéricas de cualquier banco.
                 </p>
               </div>
             </div>
 
             <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400">
               <FileUp className="h-4 w-4" />
-              Elegir PDF / CSV
+              Elegir PDF / Excel / CSV
               <input
                 type="file"
-                accept=".pdf,.csv,.txt"
+                accept=".pdf,.xlsx,.xls,.xlsm,.csv,.tsv,.txt"
                 className="sr-only"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -268,23 +300,11 @@ export function StatementReconcilerModal() {
             </label>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#e2dfd6] pt-3 dark:border-[#2a3446]">
-            <button
-              type="button"
-              onClick={() => {
-                const sample = buildSampleStatementForPeriod(targetPeriod);
-                setUploadedFileName(null);
-                setRawText(sample);
-                analyzeRawText(sample);
-              }}
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
-            >
-              Probar con extracto demo (CSV)
-            </button>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[#e2dfd6] pt-3 dark:border-[#2a3446]">
             <button
               type="button"
               onClick={() => setShowTextArea(!showTextArea)}
-              className="ml-auto text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+              className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
             >
               {showTextArea ? "Ocultar texto manual" : "Pegar texto / CSV manual"}
             </button>
@@ -305,7 +325,7 @@ export function StatementReconcilerModal() {
               className={inputClass}
             >
               <option value="CREDIT_CARD">Tarjeta de Crédito</option>
-              <option value="MERCADO_PAGO">Mercado Pago / Cuenta</option>
+              <option value="MERCADO_PAGO">Cuenta Bancaria / Mercado Pago</option>
             </select>
           </div>
 
@@ -392,7 +412,7 @@ export function StatementReconcilerModal() {
           </div>
         )}
 
-        {/* METADATA DETECTADA DEL PDF + CHECKBOXES DE CONSOLIDACIÓN */}
+        {/* METADATA DETECTADA DEL ARCHIVO + MAPEADOR + CHECKBOXES DE CONSOLIDACIÓN */}
         {parsedPdf && (
           <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 text-xs dark:border-indigo-800/70 dark:bg-indigo-950/25">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -404,17 +424,156 @@ export function StatementReconcilerModal() {
                 {uploadedFileName && (
                   <Badge variant="default">{uploadedFileName}</Badge>
                 )}
+                {parsedPdf.isPartialStatement && (
+                  <Badge variant="warning">Consumos en curso (sin cierre)</Badge>
+                )}
               </div>
               <div className="font-mono-num flex flex-wrap items-center gap-2 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
                 {parsedPdf.closingDate && <span>Cierre: {parsedPdf.closingDate}</span>}
                 {parsedPdf.dueDate && <span>· Vto: {parsedPdf.dueDate}</span>}
                 {parsedPdf.declaredTotalArs !== null && (
                   <span>
-                    · Total PDF: {formatMoney(parsedPdf.declaredTotalArs, "ARS")}
+                    · Total ARS: {formatMoney(parsedPdf.declaredTotalArs, "ARS")}
                   </span>
+                )}
+                {parsedPdf.declaredTotalUsd !== null && parsedPdf.declaredTotalUsd > 0 && (
+                  <span>
+                    · Total USD: {formatMoney(parsedPdf.declaredTotalUsd, "USD")}
+                  </span>
+                )}
+                {parsedPdf.rawRows && parsedPdf.spreadsheetPreview && (
+                  <button
+                    type="button"
+                    onClick={() => setShowColumnMapper(!showColumnMapper)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:bg-[#11161f] dark:text-indigo-300"
+                  >
+                    <Columns3 className="h-3 w-3" />
+                    {showColumnMapper ? "Ocultar columnas" : "Ajustar columnas"}
+                  </button>
                 )}
               </div>
             </div>
+
+            {showColumnMapper && parsedPdf.spreadsheetPreview && columnMapping && (
+              <div className="space-y-3 rounded-xl border border-indigo-200 bg-white p-3 dark:border-indigo-800/60 dark:bg-[#11161f]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-[#111318] dark:text-[#f3f4f6]">
+                      Mapeo universal de columnas ({parsedPdf.spreadsheetPreview.totalDataRows} filas detectadas)
+                    </p>
+                    <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                      Elegí qué columna corresponde a cada campo si tu banco usa nombres distintos.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-[#e2dfd6] dark:border-[#2a3446]">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-[#faf9f6] text-[#49505b] dark:bg-[#171d29] dark:text-[#d1d5db]">
+                      <tr>
+                        {parsedPdf.spreadsheetPreview.headers.map((h, idx) => (
+                          <th key={idx} className="border-b border-[#e2dfd6] px-2 py-1.5 font-semibold dark:border-[#2a3446]">
+                            <span className="mr-1 text-[#747b88]">
+                              {String.fromCharCode(65 + (idx % 26))}:
+                            </span>
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {parsedPdf.spreadsheetPreview.sampleRows.slice(0, 3).map((row, rIdx) => (
+                        <tr key={rIdx} className="border-b border-[#f0ede6] last:border-b-0 dark:border-[#1f2735]">
+                          {parsedPdf.spreadsheetPreview?.headers.map((_, cIdx) => (
+                            <td key={cIdx} className="max-w-[160px] truncate px-2 py-1 text-[#49505b] dark:text-[#9ca3af]">
+                              {row[cIdx] ?? ""}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div>
+                    <label className="mb-0.5 block text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                      Origen
+                    </label>
+                    <select
+                      value={columnMapping.sourceKind}
+                      onChange={(e) =>
+                        setColumnMapping({
+                          ...columnMapping,
+                          sourceKind: e.target.value as "CREDIT_CARD" | "BANK_ACCOUNT",
+                        })
+                      }
+                      className={inputClass}
+                    >
+                      <option value="CREDIT_CARD">Tarjeta de Crédito</option>
+                      <option value="BANK_ACCOUNT">Cuenta Bancaria</option>
+                    </select>
+                  </div>
+
+                  {[
+                    { key: "dateCol" as const, label: "Fecha" },
+                    { key: "descriptionCol" as const, label: "Descripción *" },
+                    { key: "amountCol" as const, label: "Monto / Pesos" },
+                    { key: "usdAmountCol" as const, label: "Monto USD" },
+                    { key: "debitCol" as const, label: "Débito / Egreso" },
+                    { key: "creditCol" as const, label: "Crédito / Ingreso" },
+                    { key: "installmentsCol" as const, label: "Cuotas" },
+                  ].map((field) => (
+                    <div key={field.key}>
+                      <label className="mb-0.5 block text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                        {field.label}
+                      </label>
+                      <select
+                        value={columnMapping[field.key] ?? ""}
+                        onChange={(e) =>
+                          setColumnMapping({
+                            ...columnMapping,
+                            [field.key]:
+                              e.target.value === "" ? null : Number(e.target.value),
+                          })
+                        }
+                        className={inputClass}
+                      >
+                        <option value="">(Ninguna)</option>
+                        {parsedPdf.spreadsheetPreview?.headers.map((h, idx) => (
+                          <option key={idx} value={idx}>
+                            {String.fromCharCode(65 + (idx % 26))} — {h}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
+                    <input
+                      type="checkbox"
+                      checked={columnMapping.invertSign}
+                      onChange={(e) =>
+                        setColumnMapping({
+                          ...columnMapping,
+                          invertSign: e.target.checked,
+                        })
+                      }
+                    />
+                    Montos positivos en el archivo son gastos (ej. resumen de tarjeta)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleApplyManualMapping}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                  >
+                    Aplicar columnas y reconciliar
+                  </button>
+                </div>
+              </div>
+            )}
 
             {(hasYieldEntries || hasTollEntries) && (
               <div className="flex flex-wrap gap-4 border-t border-indigo-200/70 pt-2 dark:border-indigo-800/50">
@@ -744,7 +903,7 @@ export function StatementReconcilerModal() {
 
 export function ReconcileLaunchButton({
   source = "CREDIT_CARD",
-  label = "Conciliar / Subir PDF",
+  label = "Conciliar / Subir PDF o Excel",
 }: {
   source?: "CREDIT_CARD" | "MERCADO_PAGO";
   label?: string;
