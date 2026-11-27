@@ -1051,6 +1051,7 @@ test("Estado inicial limpio (buildCleanStateSnapshot) arranca en cero y calcula 
   assert.equal(clean.creditCards.length, 0);
   assert.equal(clean.installmentPlans.length, 0);
   assert.equal(clean.installments.length, 0);
+  assert.equal(clean.exchangeRates.length, 0);
   assert.equal(clean.savingsGoals.length, 0);
   assert.equal(clean.recurringTemplates.length, 0);
   assert.ok(clean.categories.length > 0);
@@ -1083,4 +1084,51 @@ test("Estado inicial limpio (buildCleanStateSnapshot) arranca en cero y calcula 
   });
   assert.equal(savings.patrimonioAhorradoUsd, 0);
   assert.equal(savings.libreSinAsignarUsd, 0);
+
+  // Al actualizar fx_rate_snapshot de un sueldo en USD, el ingreso en ARS se recalcula exacto
+  const usdSalary = {
+    id: "tx-usd-salary",
+    workspace_id: wsPersonal.id,
+    created_by_user_id: "u1",
+    paid_by_user_id: "u1",
+    tipo: "INGRESO" as const,
+    descripcion: "Sueldo USD",
+    monto: 2000,
+    moneda: "USD" as const,
+    fx_rate_snapshot: 1185,
+    es_fijo: true,
+    es_necesario: true,
+    category_id: null,
+    metodo_pago: "TRANSFERENCIA" as const,
+    fecha: `${curPeriod}-05`,
+    periodo_presupuestario: curPeriod,
+    estado: "CONFIRMADO" as const,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+    linked_transaction_id: null,
+  };
+  const beforeSync = calculateUnifiedBudget({
+    workspace: wsPersonal,
+    transactions: [usdSalary],
+    plans: [],
+    installments: [],
+    cards: [],
+    period: curPeriod,
+    displayCurrency: "ARS",
+    currentFxRate: 1480,
+  });
+  assert.equal(beforeSync.ingresosTotales, 2000 * 1185);
+
+  const afterSync = calculateUnifiedBudget({
+    workspace: wsPersonal,
+    transactions: [{ ...usdSalary, fx_rate_snapshot: 1480 }],
+    plans: [],
+    installments: [],
+    cards: [],
+    period: curPeriod,
+    displayCurrency: "ARS",
+    currentFxRate: 1480,
+  });
+  assert.equal(afterSync.ingresosTotales, 2000 * 1480);
 });

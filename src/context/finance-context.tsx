@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -47,6 +48,7 @@ import { createClient } from "@/lib/supabase/client";
 import {
   addMonthsToPeriod,
   getCurrentPeriod,
+  getEffectiveTransactionPeriod,
   getTodayIso,
 } from "@/lib/utils";
 import type {
@@ -101,6 +103,18 @@ export type QuadrantFilter =
   | "VAR_NECESARIO"
   | "VAR_EVITABLE";
 
+const LEGACY_FAKE_SEED_VENTAS = new Set([
+  1050, 1080, 1105, 1140, 1165, 1185, 1215, 1030, 1198,
+]);
+
+function isLegacyFakeSeedRate(r: ExchangeRate): boolean {
+  const day = r.fecha.slice(8, 10);
+  return (
+    (day === "13" || day === "15") &&
+    LEGACY_FAKE_SEED_VENTAS.has(Math.round(r.venta))
+  );
+}
+
 function normalizeDemoSnapshot(
   snapshot: FinanceStateSnapshot
 ): FinanceStateSnapshot {
@@ -113,6 +127,9 @@ function normalizeDemoSnapshot(
 
   return {
     ...snapshot,
+    exchangeRates: (snapshot.exchangeRates ?? []).filter(
+      (r) => !isLegacyFakeSeedRate(r)
+    ),
     inflationRates: snapshot.inflationRates ?? [],
     recurringTemplates: snapshot.recurringTemplates ?? [],
     cardStatementOverrides: snapshot.cardStatementOverrides ?? [],
@@ -126,6 +143,7 @@ export interface AddTransactionInput {
   descripcion: string;
   monto: number;
   moneda: Currency;
+  fx_rate_snapshot?: number;
   es_fijo: boolean;
   es_necesario: boolean;
   category_id: string | null;
@@ -159,6 +177,7 @@ export interface SuccessToastMessage {
   actionLabel?: string;
   actionPeriod?: string;
   actionTab?: NavTab;
+  onAction?: () => void;
 }
 
 export interface AddInstallmentPlanInput {
@@ -207,7 +226,13 @@ interface FinanceContextValue {
   latestRatesMap: Record<ExchangeRateType, number>;
   currentFxRate: number;
   ratesLoading: boolean;
-  refreshLiveRates: () => Promise<void>;
+  refreshLiveRates: (showFeedback?: boolean) => Promise<void>;
+  updateTransactionFxRate: (txId: string, newRate: number) => Promise<void>;
+  syncPeriodUsdRates: (
+    period: string,
+    newRate: number,
+    workspaceId?: string
+  ) => Promise<number>;
   inflationLoading: boolean;
   refreshInflationRates: () => Promise<void>;
   upsertInflationRate: (periodo: string, ipc_mensual_pct: number) => Promise<void>;
@@ -473,7 +498,26 @@ export function FinanceProvider({
         if (raw) {
           const parsed = JSON.parse(raw) as FinanceStateSnapshot;
           if (parsed?.workspaces?.length) {
-            setState(normalizeDemoSnapshot(parsed));
+            const normalized = normalizeDemoSnapshot(parsed);
+            const today = getTodayIso();
+            setState((prev) => {
+              const hasTodayInLocal = normalized.exchangeRates.some(
+                (r) => r.fecha === today
+              );
+              if (hasTodayInLocal) return normalized;
+              const todayFromSsr = prev.exchangeRates.filter(
+                (r) => r.fecha === today
+              );
+              return {
+                ...normalized,
+                exchangeRates:
+                  todayFromSsr.length > 0
+                    ? [...todayFromSsr, ...normalized.exchangeRates]
+                    : normalized.exchangeRates.length > 0
+                      ? normalized.exchangeRates
+                      : prev.exchangeRates,
+              };
+            });
           }
         }
       } catch {
@@ -525,26 +569,152 @@ export function FinanceProvider({
     );
   }, [state.exchangeRates, activeWorkspace]);
 
-  const refreshLiveRates = useCallback(async () => {
-    setRatesLoading(true);
-    try {
-      const res = await fetch("/api/exchange-rates", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = (await res.json()) as { items?: ExchangeRate[] };
-      if (json.items && json.items.length > 0) {
-        setState((prev) => {
-          const today = getTodayIso();
-          const filtered = prev.exchangeRates.filter((r) => r.fecha !== today);
-          return {
-            ...prev,
-            exchangeRates: [...json.items!, ...filtered],
-          };
-        });
+  const updateTransactionFxRate = useCallback(
+    async (txId: string, newRate: number) => {
+      if (!Number.isFinite(newRate) || newRate <= 0) return;
+      const rounded = Number(newRate.toFixed(2));
+
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId ? { ...t, fx_rate_snapshot: rounded } : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("transactions")
+          .update({ fx_rate_snapshot: rounded })
+          .eq("id", txId);
       }
-    } finally {
-      setRatesLoading(false);
+    },
+    [state.mode]
+  );
+
+  const syncPeriodUsdRates = useCallback(
+    async (
+      period: string,
+      newRate: number,
+      workspaceId?: string
+    ): Promise<number> => {
+      if (!Number.isFinite(newRate) || newRate <= 0) return 0;
+      const rounded = Number(newRate.toFixed(2));
+      const targetWsId = workspaceId ?? activeWorkspace.id;
+
+      const matchingIds = state.transactions
+        .filter(
+          (t) =>
+            t.workspace_id === targetWsId &&
+            t.moneda === "USD" &&
+            getEffectiveTransactionPeriod(t) === period &&
+            Math.abs(t.fx_rate_snapshot - rounded) > 0.5
+        )
+        .map((t) => t.id);
+
+      if (matchingIds.length === 0) return 0;
+
+      const idSet = new Set(matchingIds);
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          idSet.has(t.id) ? { ...t, fx_rate_snapshot: rounded } : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("transactions")
+          .update({ fx_rate_snapshot: rounded })
+          .in("id", matchingIds);
+      }
+
+      return matchingIds.length;
+    },
+    [state.mode, state.transactions, activeWorkspace.id]
+  );
+
+  const refreshLiveRates = useCallback(
+    async (showFeedback = false) => {
+      setRatesLoading(true);
+      try {
+        const res = await fetch("/api/exchange-rates", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as { items?: ExchangeRate[] };
+        if (json.items && json.items.length > 0) {
+          const today = getTodayIso();
+          const freshItems = json.items;
+          setState((prev) => {
+            const filtered = prev.exchangeRates.filter(
+              (r) => r.fecha !== today && !isLegacyFakeSeedRate(r)
+            );
+            return {
+              ...prev,
+              exchangeRates: [...freshItems, ...filtered],
+            };
+          });
+
+          if (showFeedback) {
+            const refType = activeWorkspace.tipo_dolar_referencia;
+            const freshRate = getLatestExchangeRate(freshItems, refType, today);
+            const outdatedCount = state.transactions.filter(
+              (t) =>
+                t.workspace_id === activeWorkspace.id &&
+                t.moneda === "USD" &&
+                getEffectiveTransactionPeriod(t) === selectedPeriod &&
+                Math.abs(t.fx_rate_snapshot - freshRate) > 1
+            ).length;
+
+            if (outdatedCount > 0) {
+              const targetWsId = activeWorkspace.id;
+              const targetPeriod = selectedPeriod;
+              showSuccessToast({
+                message: `Dólar ${refType} actualizado a $${freshRate.toLocaleString("es-AR")}. Hay ${outdatedCount} movimiento${outdatedCount > 1 ? "s" : ""} en USD de este mes con otra cotización.`,
+                actionLabel: `Actualizar a $${freshRate.toLocaleString("es-AR")}`,
+                onAction: () => {
+                  void syncPeriodUsdRates(targetPeriod, freshRate, targetWsId).then(
+                    (updated) => {
+                      if (updated > 0) {
+                        showSuccessToast({
+                          message: `Se ${updated === 1 ? "actualizó" : "actualizaron"} ${updated} movimiento${updated > 1 ? "s" : ""} en USD al TC $${freshRate.toLocaleString("es-AR")}.`,
+                        });
+                      }
+                    }
+                  );
+                },
+              });
+            } else {
+              showSuccessToast({
+                message: `Dólar ${refType} actualizado a $${freshRate.toLocaleString("es-AR")}.`,
+              });
+            }
+          }
+        }
+      } finally {
+        setRatesLoading(false);
+      }
+    },
+    [
+      activeWorkspace.id,
+      activeWorkspace.tipo_dolar_referencia,
+      selectedPeriod,
+      state.transactions,
+      showSuccessToast,
+      syncPeriodUsdRates,
+    ]
+  );
+
+  const autoFetchDoneRef = useRef(false);
+  useEffect(() => {
+    if (autoFetchDoneRef.current) return;
+    const today = getTodayIso();
+    const hasToday = state.exchangeRates.some((r) => r.fecha === today);
+    if (!hasToday) {
+      autoFetchDoneRef.current = true;
+      void refreshLiveRates(false);
     }
-  }, []);
+  }, [state.exchangeRates, refreshLiveRates]);
 
   const refreshInflationRates = useCallback(async () => {
     setInflationLoading(true);
@@ -994,11 +1164,14 @@ export function FinanceProvider({
           : "NO_APLICA"
         : "NO_APLICA";
 
-      const fx = getLatestExchangeRate(
-        state.exchangeRates,
-        targetWs.tipo_dolar_referencia,
-        input.fecha
-      );
+      const fx =
+        typeof input.fx_rate_snapshot === "number" && input.fx_rate_snapshot > 0
+          ? Number(input.fx_rate_snapshot.toFixed(2))
+          : getLatestExchangeRate(
+              state.exchangeRates,
+              targetWs.tipo_dolar_referencia,
+              input.fecha
+            );
 
       const created: Transaction = {
         id: `tx-${crypto.randomUUID().slice(0, 8)}`,
@@ -1100,6 +1273,7 @@ export function FinanceProvider({
             descripcion: `Ahorro automático (${pct}% de ${created.descripcion})`,
             monto: saveAmount,
             moneda: created.moneda,
+            fx_rate_snapshot: created.fx_rate_snapshot,
             es_fijo: true,
             es_necesario: true,
             category_id: savingsCatId,
@@ -2430,6 +2604,8 @@ export function FinanceProvider({
     currentFxRate,
     ratesLoading,
     refreshLiveRates,
+    updateTransactionFxRate,
+    syncPeriodUsdRates,
     inflationLoading,
     refreshInflationRates,
     upsertInflationRate,

@@ -170,7 +170,7 @@ export function AppShell() {
               <span>Dólar {activeWorkspace.tipo_dolar_referencia}</span>
               <button
                 type="button"
-                onClick={() => refreshLiveRates()}
+                onClick={() => refreshLiveRates(true)}
                 className="text-emerald-700 transition hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-300"
                 title="Actualizar cotización desde DolarApi"
                 aria-label="Actualizar cotización dólar"
@@ -315,7 +315,7 @@ export function AppShell() {
 
           <button
             type="button"
-            onClick={() => refreshLiveRates()}
+            onClick={() => refreshLiveRates(true)}
             className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-left transition hover:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f]"
             title="Tocar para actualizar cotización"
           >
@@ -348,6 +348,10 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (lastSuccessToast.onAction) {
+                      lastSuccessToast.onAction();
+                      return;
+                    }
                     if (lastSuccessToast.actionPeriod) {
                       setSelectedPeriod(lastSuccessToast.actionPeriod);
                     }

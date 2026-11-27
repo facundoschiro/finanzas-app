@@ -1509,7 +1509,7 @@ export function buildCleanStateSnapshot(): FinanceStateSnapshot {
     creditCards: [],
     installmentPlans: [],
     installments: [],
-    exchangeRates: base.exchangeRates,
+    exchangeRates: [],
     keywordRules: base.keywordRules,
     savingsGoals: [],
     inflationRates: base.inflationRates,

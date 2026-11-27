@@ -48,6 +48,7 @@ export async function createTransactionAction(input: {
   descripcion: string;
   monto: number;
   moneda: Currency;
+  fx_rate_snapshot?: number;
   es_fijo: boolean;
   es_necesario: boolean;
   category_id: string | null;
@@ -73,11 +74,14 @@ export async function createTransactionAction(input: {
   ]);
 
   const workspace = ws as Workspace;
-  const fxRate = getLatestExchangeRate(
-    (rates ?? []) as ExchangeRate[],
-    workspace?.tipo_dolar_referencia ?? "MEP",
-    input.fecha
-  );
+  const fxRate =
+    typeof input.fx_rate_snapshot === "number" && input.fx_rate_snapshot > 0
+      ? input.fx_rate_snapshot
+      : getLatestExchangeRate(
+          (rates ?? []) as ExchangeRate[],
+          workspace?.tipo_dolar_referencia ?? "MEP",
+          input.fecha
+        );
 
   let categoryId = input.category_id;
   let esFijo = input.es_fijo;

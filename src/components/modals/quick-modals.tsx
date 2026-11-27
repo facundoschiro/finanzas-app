@@ -10,6 +10,7 @@ import {
   CreditCard as CardIcon,
   PiggyBank,
   PlusCircle,
+  RefreshCw,
   Sparkles,
 } from "lucide-react";
 import { Modal } from "@/components/ui/primitives";
@@ -78,6 +79,8 @@ export function QuickTransactionModal({
     activeWorkspace,
     selectedPeriod,
     currentFxRate,
+    ratesLoading,
+    refreshLiveRates,
     state,
     addTransaction,
     addInstallmentPlan,
@@ -109,6 +112,10 @@ export function QuickTransactionModal({
     useState<ReimbursementMode>("DESDE_POZO");
   const [autoMatchedLabel, setAutoMatchedLabel] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [customFxRate, setCustomFxRate] = useState<string>(() =>
+    currentFxRate > 0 ? String(currentFxRate) : ""
+  );
+  const [fxRateTouched, setFxRateTouched] = useState(false);
 
   // Campos de tarjeta (cuando tipo === EGRESO && metodoPago === CREDITO)
   const [selectedCardId, setSelectedCardId] = useState(wsCards[0]?.id ?? "");
@@ -159,6 +166,8 @@ export function QuickTransactionModal({
       setAllocMode(hasWeightedGoals ? "AUTO_PCT" : "UNASSIGNED");
       setAutoSaveOnIncome(false);
       setIncomeSaveAllocMode(hasWeightedGoals ? "AUTO_PCT" : "UNASSIGNED");
+      setFxRateTouched(false);
+      setCustomFxRate(currentFxRate > 0 ? String(currentFxRate) : "");
       setAllocGoalId((prev) =>
         activeWsGoals.some((g) => g.id === prev)
           ? prev
@@ -167,6 +176,12 @@ export function QuickTransactionModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selectedPeriod, initialPreset]);
+
+  useEffect(() => {
+    if (!fxRateTouched && currentFxRate > 0) {
+      setCustomFxRate(String(currentFxRate));
+    }
+  }, [currentFxRate, fxRateTouched]);
 
   useEffect(() => {
     if (!wsCards.some((c) => c.id === selectedCardId)) {
@@ -191,6 +206,12 @@ export function QuickTransactionModal({
     ? allocGoalId
     : activeWsGoals[0]?.id ?? "";
 
+  const parsedCustomFx = Number(customFxRate);
+  const effectiveFxRate =
+    moneda === "USD" && Number.isFinite(parsedCustomFx) && parsedCustomFx > 0
+      ? parsedCustomFx
+      : currentFxRate;
+
   const isCreditCardPurchase =
     tipo === "EGRESO" && metodoPago === "CREDITO" && Boolean(selectedCard);
 
@@ -209,7 +230,7 @@ export function QuickTransactionModal({
         cards: state.creditCards,
         period: effectiveTargetPeriod,
         displayCurrency: moneda,
-        currentFxRate,
+        currentFxRate: effectiveFxRate,
         statementOverrides: state.cardStatementOverrides,
       }),
     [
@@ -220,7 +241,7 @@ export function QuickTransactionModal({
       state.creditCards,
       effectiveTargetPeriod,
       moneda,
-      currentFxRate,
+      effectiveFxRate,
       state.cardStatementOverrides,
     ]
   );
@@ -234,9 +255,9 @@ export function QuickTransactionModal({
       amount: val,
       currency: moneda,
       goals: activeWsGoals,
-      fxRate: currentFxRate,
+      fxRate: effectiveFxRate,
     });
-  }, [tipo, allocMode, monto, moneda, activeWsGoals, currentFxRate]);
+  }, [tipo, allocMode, monto, moneda, activeWsGoals, effectiveFxRate]);
 
   const visibleCategories = state.categories.filter(
     (c) => c.workspace_id === null || c.workspace_id === activeWorkspace.id
@@ -330,6 +351,7 @@ export function QuickTransactionModal({
           descripcion: descripcion.trim(),
           monto: numericMonto,
           moneda,
+          fx_rate_snapshot: moneda === "USD" ? effectiveFxRate : undefined,
           es_fijo: tipo === "EGRESO" ? saveAsRecurring || esFijo : true,
           es_necesario: tipo === "EGRESO" ? esNecesario : true,
           category_id: categoryId || null,
@@ -384,7 +406,7 @@ export function QuickTransactionModal({
       : 0;
   const dualPreview =
     validAmountPreview > 0
-      ? formatDualMoney(validAmountPreview, moneda, currentFxRate)
+      ? formatDualMoney(validAmountPreview, moneda, effectiveFxRate)
       : null;
 
   const perQuotaPreview =
@@ -414,7 +436,7 @@ export function QuickTransactionModal({
       amount: autoSaveIncomeAmount,
       currency: moneda,
       goals: activeWsGoals,
-      fxRate: currentFxRate,
+      fxRate: effectiveFxRate,
     });
   }, [
     tipo,
@@ -423,7 +445,7 @@ export function QuickTransactionModal({
     autoSaveIncomeAmount,
     moneda,
     activeWsGoals,
-    currentFxRate,
+    effectiveFxRate,
   ]);
 
   const projectedAhorroTotal =
@@ -517,7 +539,7 @@ export function QuickTransactionModal({
             />
             {dualPreview && (
               <p className="font-mono-num mt-1 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                Equivale a {dualPreview.secondary} (TC ${currentFxRate})
+                Equivale a {dualPreview.secondary} (TC ${effectiveFxRate.toLocaleString("es-AR")})
               </p>
             )}
           </div>
@@ -535,6 +557,47 @@ export function QuickTransactionModal({
             </select>
           </div>
         </div>
+
+        {moneda === "USD" && !isCreditCardPurchase && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/25">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-emerald-900 dark:text-emerald-200">
+                Tipo de cambio ({activeWorkspace.tipo_dolar_referencia}):
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  setFxRateTouched(false);
+                  await refreshLiveRates(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-300/80 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800 dark:bg-[#171d29] dark:text-emerald-300 dark:hover:bg-emerald-950"
+                title="Traer cotización en vivo desde DolarApi"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${ratesLoading ? "animate-spin" : ""}`}
+                />
+                Hoy
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono-num text-xs font-bold text-[#747b88] dark:text-[#9ca3af]">
+                $
+              </span>
+              <input
+                type="number"
+                min="1"
+                step="0.01"
+                value={customFxRate}
+                onChange={(e) => {
+                  setFxRateTouched(true);
+                  setCustomFxRate(e.target.value);
+                }}
+                aria-label="Tipo de cambio USD a ARS"
+                className="font-mono-num w-24 rounded-lg border border-emerald-300 bg-white px-2 py-1 text-right text-xs font-bold text-[#111318] focus:border-emerald-600 focus:outline-none dark:border-emerald-800 dark:bg-[#11161f] dark:text-[#f3f4f6]"
+              />
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>

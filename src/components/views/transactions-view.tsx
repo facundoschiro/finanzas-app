@@ -3,12 +3,16 @@
 import React, { useMemo, useState } from "react";
 import {
   CalendarClock,
+  Check,
   CheckCircle2,
   Download,
   Filter,
+  Pencil,
+  RefreshCw,
   Repeat,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
@@ -159,6 +163,7 @@ export function TransactionsView() {
     setTransactionsQuadrantFilter,
     toggleTransactionNecesario,
     deleteTransaction,
+    updateTransactionFxRate,
     confirmRecurringTemplateForPeriod,
     deleteRecurringTemplate,
   } = useFinance();
@@ -168,6 +173,8 @@ export function TransactionsView() {
   const quadrant = transactionsQuadrantFilter;
   const setQuadrant = setTransactionsQuadrantFilter;
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | "ARS" | "USD">("ALL");
+  const [editingFxTxId, setEditingFxTxId] = useState<string | null>(null);
+  const [editingFxValue, setEditingFxValue] = useState<string>("");
   const [showRecurringManager, setShowRecurringManager] = useState(false);
 
   const catMap = useMemo(
@@ -515,17 +522,95 @@ export function TransactionsView() {
                           </Badge>
                         )}
                       </div>
-                      <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
-                        <span className="font-mono-num">{tx.fecha}</span> ·{" "}
-                        {cat?.nombre ?? "General"} · {tx.metodo_pago}
-                        {activeWorkspace.tipo === "SHARED" && payer
-                          ? ` · Pagó ${payer}`
-                          : ""}
-                        <span className="font-mono-num">
-                          {" "}
-                          · FX ${tx.fx_rate_snapshot}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                        <span>
+                          <span className="font-mono-num">{tx.fecha}</span> ·{" "}
+                          {cat?.nombre ?? "General"} · {tx.metodo_pago}
+                          {activeWorkspace.tipo === "SHARED" && payer
+                            ? ` · Pagó ${payer}`
+                            : ""}
                         </span>
-                      </p>
+                        {editingFxTxId === tx.id ? (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50/70 px-1.5 py-0.5 dark:border-emerald-800 dark:bg-emerald-950/40">
+                            <span className="font-mono-num text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                              TC $
+                            </span>
+                            <input
+                              type="number"
+                              min="1"
+                              step="0.01"
+                              value={editingFxValue}
+                              onChange={(e) => setEditingFxValue(e.target.value)}
+                              aria-label={`Editar tipo de cambio de ${tx.descripcion}`}
+                              className="font-mono-num w-20 rounded border border-[#e2dfd6] bg-white px-1.5 py-0.5 text-right text-[11px] font-bold text-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#f3f4f6]"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const parsed = Number(editingFxValue);
+                                if (Number.isFinite(parsed) && parsed > 0) {
+                                  await updateTransactionFxRate(tx.id, parsed);
+                                }
+                                setEditingFxTxId(null);
+                              }}
+                              className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+                              title="Guardar tipo de cambio"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingFxTxId(null)}
+                              className="rounded p-0.5 text-[#747b88] hover:bg-black/5 dark:text-[#9ca3af] dark:hover:bg-white/10"
+                              title="Cancelar edición"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
+                        ) : (
+                          <>
+                            {tx.moneda === "USD" ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingFxTxId(tx.id);
+                                  setEditingFxValue(
+                                    String(
+                                      tx.fx_rate_snapshot > 0
+                                        ? tx.fx_rate_snapshot
+                                        : currentFxRate
+                                    )
+                                  );
+                                }}
+                                className="font-mono-num inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#f5f4f0] dark:hover:bg-[#171d29]"
+                                title="Editar cotización aplicada a este movimiento"
+                              >
+                                · TC ${tx.fx_rate_snapshot.toLocaleString("es-AR")}
+                                <Pencil className="h-2.5 w-2.5 opacity-70" />
+                              </button>
+                            ) : (
+                              <span className="font-mono-num">
+                                · FX ${tx.fx_rate_snapshot}
+                              </span>
+                            )}
+                            {tx.moneda === "USD" &&
+                              currentFxRate > 0 &&
+                              Math.abs(tx.fx_rate_snapshot - currentFxRate) > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateTransactionFxRate(tx.id, currentFxRate)
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+                                  title="Aplicar cotización actual del dólar"
+                                >
+                                  <RefreshCw className="h-2.5 w-2.5" />
+                                  Actualizar a ${currentFxRate.toLocaleString("es-AR")}
+                                </button>
+                              )}
+                          </>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-3">
