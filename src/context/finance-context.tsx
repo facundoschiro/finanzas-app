@@ -85,6 +85,7 @@ const LEGACY_DEMO_KEYS = [
   "finanzas_pareja_demo_v4",
 ];
 const THEME_STORAGE_KEY = "finanzas_theme";
+const SKIPPED_SAVINGS_RESERVE_STORAGE_KEY = "finanzas_skipped_savings_reserve_v1";
 
 export type AppTheme = "light" | "dark";
 export type NavTab =
@@ -187,6 +188,7 @@ export interface AddInstallmentPlanInput {
   moneda: Currency;
   cantidad_cuotas: number;
   fecha_compra: string;
+  es_fijo?: boolean;
   es_necesario: boolean;
   category_id: string | null;
   first_period_override?: string;
@@ -223,6 +225,12 @@ interface FinanceContextValue {
   clearSuccessToast: () => void;
   beltTighteningMode: boolean;
   setBeltTighteningMode: (val: boolean) => void;
+  isSavingsReserveSkipped: boolean;
+  setSavingsReserveSkippedForPeriod: (
+    skipped: boolean,
+    period?: string,
+    workspaceId?: string
+  ) => void;
   latestRatesMap: Record<ExchangeRateType, number>;
   currentFxRate: number;
   ratesLoading: boolean;
@@ -247,8 +255,17 @@ interface FinanceContextValue {
   clearAlertMessage: () => void;
   // Mutaciones
   addTransaction: (input: AddTransactionInput) => Promise<Transaction | null>;
+  toggleTransactionFijo: (txId: string) => Promise<void>;
   toggleTransactionNecesario: (txId: string) => Promise<void>;
+  toggleInstallmentPlanFijo: (planId: string) => Promise<void>;
+  toggleInstallmentPlanNecesario: (planId: string) => Promise<void>;
   deleteTransaction: (txId: string) => Promise<void>;
+  clearTransactionsBulk: (params: {
+    transactionIds: string[];
+    planIds?: string[];
+    overrideIds?: string[];
+    includePeriodCardItems?: { period: string };
+  }) => Promise<{ deletedTransactions: number; deletedPlans: number }>;
   confirmPendingTransaction: (txId: string, newMonto?: number) => Promise<void>;
   createSharedContribution: (params: {
     monto: number;
@@ -282,6 +299,7 @@ interface FinanceContextValue {
     impuestos_resumen_ars: number;
   }) => Promise<void>;
   addInstallmentPlan: (input: AddInstallmentPlanInput) => Promise<void>;
+  deleteInstallmentPlan: (planId: string) => Promise<void>;
   markStatementPaid: (cardId: string, period: string) => Promise<void>;
   addRecurringTemplate: (input: {
     tipo: TransactionType;
@@ -423,6 +441,23 @@ export function FinanceProvider({
   const [lastSuccessToast, setLastSuccessToast] =
     useState<SuccessToastMessage | null>(null);
   const [beltTighteningMode, setBeltTighteningMode] = useState<boolean>(false);
+  const [skippedReserveKeys, setSkippedReserveKeys] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SKIPPED_SAVINGS_RESERVE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSkippedReserveKeys(
+            parsed.filter((k): k is string => typeof k === "string")
+          );
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
 
   const openReconcileModal = useCallback(
     (source: "CREDIT_CARD" | "MERCADO_PAGO" = "CREDIT_CARD") => {
@@ -555,6 +590,34 @@ export function FinanceProvider({
       state.workspaces.find((w) => w.id === activeWorkspaceId) ??
       state.workspaces[0],
     [state.workspaces, activeWorkspaceId]
+  );
+
+  const isSavingsReserveSkipped = useMemo(
+    () => skippedReserveKeys.includes(`${activeWorkspace.id}:${selectedPeriod}`),
+    [skippedReserveKeys, activeWorkspace.id, selectedPeriod]
+  );
+
+  const setSavingsReserveSkippedForPeriod = useCallback(
+    (skipped: boolean, period?: string, workspaceId?: string) => {
+      const key = `${workspaceId ?? activeWorkspace.id}:${period ?? selectedPeriod}`;
+      setSkippedReserveKeys((prev) => {
+        const next = skipped
+          ? prev.includes(key)
+            ? prev
+            : [...prev, key]
+          : prev.filter((k) => k !== key);
+        try {
+          window.localStorage.setItem(
+            SKIPPED_SAVINGS_RESERVE_STORAGE_KEY,
+            JSON.stringify(next)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    [activeWorkspace.id, selectedPeriod]
   );
 
   const latestRatesMap = useMemo(() => {
@@ -1341,6 +1404,30 @@ export function FinanceProvider({
     [state.recurringTemplates, updateRecurringTemplate, addTransaction]
   );
 
+  const toggleTransactionFijo = useCallback(
+    async (txId: string) => {
+      const target = state.transactions.find((t) => t.id === txId);
+      if (!target) return;
+      const nextVal = !target.es_fijo;
+
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId ? { ...t, es_fijo: nextVal } : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("transactions")
+          .update({ es_fijo: nextVal })
+          .eq("id", txId);
+      }
+    },
+    [state.transactions, state.mode]
+  );
+
   const toggleTransactionNecesario = useCallback(
     async (txId: string) => {
       const target = state.transactions.find((t) => t.id === txId);
@@ -1365,6 +1452,46 @@ export function FinanceProvider({
     [state.transactions, state.mode]
   );
 
+  const toggleInstallmentPlanFijo = useCallback(
+    async (planId: string) => {
+      const target = state.installmentPlans.find((p) => p.id === planId);
+      if (!target) return;
+      const nextVal = !Boolean(target.es_fijo);
+
+      setState((prev) => ({
+        ...prev,
+        installmentPlans: prev.installmentPlans.map((p) =>
+          p.id === planId ? { ...p, es_fijo: nextVal } : p
+        ),
+      }));
+    },
+    [state.installmentPlans]
+  );
+
+  const toggleInstallmentPlanNecesario = useCallback(
+    async (planId: string) => {
+      const target = state.installmentPlans.find((p) => p.id === planId);
+      if (!target) return;
+      const nextVal = !target.es_necesario;
+
+      setState((prev) => ({
+        ...prev,
+        installmentPlans: prev.installmentPlans.map((p) =>
+          p.id === planId ? { ...p, es_necesario: nextVal } : p
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("installment_plans")
+          .update({ es_necesario: nextVal })
+          .eq("id", planId);
+      }
+    },
+    [state.installmentPlans, state.mode]
+  );
+
   const deleteTransaction = useCallback(
     async (txId: string) => {
       const target = state.transactions.find((t) => t.id === txId);
@@ -1386,6 +1513,128 @@ export function FinanceProvider({
       }
     },
     [state.transactions, state.mode]
+  );
+
+  const clearTransactionsBulk = useCallback(
+    async (params: {
+      transactionIds: string[];
+      planIds?: string[];
+      overrideIds?: string[];
+      includePeriodCardItems?: { period: string };
+    }): Promise<{ deletedTransactions: number; deletedPlans: number }> => {
+      const txIdsToDelete = new Set<string>(params.transactionIds);
+      for (const t of state.transactions) {
+        if (txIdsToDelete.has(t.id) && t.linked_transaction_id) {
+          txIdsToDelete.add(t.linked_transaction_id);
+        }
+      }
+
+      const planIdsToDelete = new Set<string>(params.planIds ?? []);
+      const overrideIdsToDelete = new Set<string>(params.overrideIds ?? []);
+      const targetPeriod = params.includePeriodCardItems?.period;
+
+      if (targetPeriod) {
+        const wsPlanIds = new Set(
+          state.installmentPlans
+            .filter((p) => p.workspace_id === activeWorkspace.id)
+            .map((p) => p.id)
+        );
+        for (const inst of state.installments) {
+          if (
+            inst.periodo_resumen === targetPeriod &&
+            wsPlanIds.has(inst.plan_id)
+          ) {
+            planIdsToDelete.add(inst.plan_id);
+          }
+        }
+        for (const ov of state.cardStatementOverrides) {
+          if (
+            ov.workspace_id === activeWorkspace.id &&
+            ov.periodo === targetPeriod
+          ) {
+            overrideIdsToDelete.add(ov.id);
+          }
+        }
+      }
+
+      if (
+        txIdsToDelete.size === 0 &&
+        planIdsToDelete.size === 0 &&
+        overrideIdsToDelete.size === 0
+      ) {
+        return { deletedTransactions: 0, deletedPlans: 0 };
+      }
+
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.filter((t) => !txIdsToDelete.has(t.id)),
+        installmentPlans:
+          planIdsToDelete.size > 0
+            ? prev.installmentPlans.filter((p) => !planIdsToDelete.has(p.id))
+            : prev.installmentPlans,
+        installments:
+          planIdsToDelete.size > 0
+            ? prev.installments.filter((i) => !planIdsToDelete.has(i.plan_id))
+            : prev.installments,
+        cardStatementOverrides:
+          overrideIdsToDelete.size > 0
+            ? prev.cardStatementOverrides.filter(
+                (o) => !overrideIdsToDelete.has(o.id)
+              )
+            : prev.cardStatementOverrides,
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        if (txIdsToDelete.size > 0) {
+          await sb
+            ?.from("transactions")
+            .delete()
+            .in("id", Array.from(txIdsToDelete));
+        }
+        if (planIdsToDelete.size > 0) {
+          await sb
+            ?.from("installment_plans")
+            .delete()
+            .in("id", Array.from(planIdsToDelete));
+        }
+        if (overrideIdsToDelete.size > 0) {
+          await sb
+            ?.from("card_statement_overrides")
+            .delete()
+            .in("id", Array.from(overrideIdsToDelete));
+        }
+      }
+
+      return {
+        deletedTransactions: params.transactionIds.length,
+        deletedPlans: planIdsToDelete.size,
+      };
+    },
+    [
+      state.transactions,
+      state.installmentPlans,
+      state.installments,
+      state.cardStatementOverrides,
+      state.mode,
+      activeWorkspace.id,
+    ]
+  );
+
+  const deleteInstallmentPlan = useCallback(
+    async (planId: string) => {
+      setState((prev) => ({
+        ...prev,
+        installmentPlans: prev.installmentPlans.filter((p) => p.id !== planId),
+        installments: prev.installments.filter((i) => i.plan_id !== planId),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb?.from("installment_plans").delete().eq("id", planId);
+      }
+    },
+    [state.mode]
   );
 
   const confirmPendingTransaction = useCallback(
@@ -1823,6 +2072,7 @@ export function FinanceProvider({
               moneda: line.moneda,
               cantidad_cuotas: line.cantidadCuotas,
               fecha_compra: line.fecha,
+              es_fijo: Boolean(line.es_fijo),
               es_necesario: line.es_necesario,
               category_id: line.category_id,
               origen_fondos: origen,
@@ -1955,9 +2205,11 @@ export function FinanceProvider({
   const addInstallmentPlan = useCallback(
     async (input: AddInstallmentPlanInput) => {
       if (state.mode === "supabase") {
+        const { es_fijo: _ignoredEsFijo, ...actionFields } = input;
+        void _ignoredEsFijo;
         const res = await createInstallmentPlanAction({
           workspace_id: activeWorkspace.id,
-          ...input,
+          ...actionFields,
         });
         if (res.ok && "plan" in res && res.plan && res.installments) {
           setState((prev) => ({
@@ -1995,6 +2247,7 @@ export function FinanceProvider({
         moneda: input.moneda,
         cantidad_cuotas: input.cantidad_cuotas,
         fecha_compra: input.fecha_compra,
+        es_fijo: Boolean(input.es_fijo),
         es_necesario: input.es_necesario,
         category_id: input.category_id,
         origen_fondos: origen,
@@ -2565,6 +2818,8 @@ export function FinanceProvider({
   const resetDemoData = useCallback(() => {
     if (state.mode !== "demo") return;
     window.localStorage.removeItem(DEMO_STORAGE_KEY);
+    window.localStorage.removeItem(SKIPPED_SAVINGS_RESERVE_STORAGE_KEY);
+    setSkippedReserveKeys([]);
     const fresh = buildCleanStateSnapshot();
     setState(fresh);
     setActiveWorkspaceId(fresh.workspaces[0].id);
@@ -2600,6 +2855,8 @@ export function FinanceProvider({
     clearSuccessToast,
     beltTighteningMode,
     setBeltTighteningMode,
+    isSavingsReserveSkipped,
+    setSavingsReserveSkippedForPeriod,
     latestRatesMap,
     currentFxRate,
     ratesLoading,
@@ -2619,8 +2876,12 @@ export function FinanceProvider({
     lastAlertMessage,
     clearAlertMessage,
     addTransaction,
+    toggleTransactionFijo,
     toggleTransactionNecesario,
+    toggleInstallmentPlanFijo,
+    toggleInstallmentPlanNecesario,
     deleteTransaction,
+    clearTransactionsBulk,
     confirmPendingTransaction,
     createSharedContribution,
     reconcileCashWallet,
@@ -2629,6 +2890,7 @@ export function FinanceProvider({
     deleteCreditCard,
     upsertCardStatementOverride,
     addInstallmentPlan,
+    deleteInstallmentPlan,
     markStatementPaid,
     addRecurringTemplate,
     updateRecurringTemplate,

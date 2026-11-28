@@ -42,6 +42,8 @@ export function KpiAndChartsSection() {
     currentFxRate,
     beltTighteningMode,
     setBeltTighteningMode,
+    isSavingsReserveSkipped,
+    setSavingsReserveSkippedForPeriod,
     setActiveNavTab,
     addTransaction,
     toggleTransactionNecesario,
@@ -59,6 +61,11 @@ export function KpiAndChartsSection() {
 
   const cur = displayCurrency;
   const savingsMet = budgetSummary.tasaAhorroRealPct >= activeWorkspace.pct_ahorro;
+  const hasPendingReserve =
+    budgetSummary.ahorroPendienteObjetivo > 0.5 && !isSavingsReserveSkipped;
+  const heroAvailableAmount = isSavingsReserveSkipped
+    ? budgetSummary.saldoSinReservaAhorro
+    : budgetSummary.saldoDisponibleParaGastar;
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
@@ -67,16 +74,18 @@ export function KpiAndChartsSection() {
 
   // Distribución horizontal del ingreso para la barra de composición del Hero Ledger
   const composition = useMemo(() => {
+    const effectiveReservedForMargin = isSavingsReserveSkipped
+      ? budgetSummary.ahorroEjecutado
+      : budgetSummary.ahorroReservadoParaMargen;
     const base = Math.max(
       1,
       budgetSummary.ingresosTotales,
-      budgetSummary.ahorroReservadoParaMargen + budgetSummary.egresosTotales
+      effectiveReservedForMargin + budgetSummary.egresosTotales
     );
     const ahorroPct = Math.max(0, (budgetSummary.ahorroEjecutado / base) * 100);
-    const reservaPendientePct = Math.max(
-      0,
-      (budgetSummary.ahorroPendienteObjetivo / base) * 100
-    );
+    const reservaPendientePct = hasPendingReserve
+      ? Math.max(0, (budgetSummary.ahorroPendienteObjetivo / base) * 100)
+      : 0;
     const necesariosPct = Math.max(
       0,
       (budgetSummary.necesariosGastado / base) * 100
@@ -96,7 +105,7 @@ export function KpiAndChartsSection() {
       evitablesPct,
       librePct,
     };
-  }, [budgetSummary]);
+  }, [budgetSummary, isSavingsReserveSkipped, hasPendingReserve]);
 
   // Cuadrantes de la Matriz Espacial 2×2
   const matrixQuadrants = useMemo(() => {
@@ -298,24 +307,26 @@ export function KpiAndChartsSection() {
               </div>
 
               <h2 className="mt-3 text-sm font-medium text-[#49505b] dark:text-[#9ca3af]">
-                Plata libre para gastar este mes (después de separar tu ahorro)
+                {isSavingsReserveSkipped
+                  ? "Plata libre para gastar este mes"
+                  : "Plata libre para gastar este mes (después de separar tu ahorro)"}
               </h2>
 
               <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
                 <p
                   className={`font-mono-num text-3xl font-bold tracking-tight sm:text-4xl ${
-                    budgetSummary.saldoDisponibleParaGastar >= 0
+                    heroAvailableAmount >= 0
                       ? "text-[#111318] dark:text-[#f3f4f6]"
                       : "text-rose-600 dark:text-rose-400"
                   }`}
                 >
-                  {formatMoney(budgetSummary.saldoDisponibleParaGastar, cur)}
+                  {formatMoney(heroAvailableAmount, cur)}
                 </p>
                 <span className="font-mono-num text-xs text-[#747b88] dark:text-[#9ca3af]">
                   ≈{" "}
                   {formatMoney(
                     convertAmount(
-                      budgetSummary.saldoDisponibleParaGastar,
+                      heroAvailableAmount,
                       cur,
                       oppositeCur,
                       currentFxRate
@@ -327,7 +338,7 @@ export function KpiAndChartsSection() {
 
               {budgetSummary.ingresosTotales > 0 && (
                 <div className="mt-3 space-y-1.5">
-                  {budgetSummary.ahorroPendienteObjetivo > 0.5 ? (
+                  {hasPendingReserve ? (
                     <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 px-3 py-2 text-xs dark:border-amber-800/60 dark:bg-amber-950/25">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-amber-950 dark:text-amber-200">
@@ -337,19 +348,29 @@ export function KpiAndChartsSection() {
                           </strong>{" "}
                           pendiente de confirmar).
                         </span>
-                        <button
-                          type="button"
-                          disabled={confirmingSavings}
-                          onClick={handleConfirmPendingSavings}
-                          className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
-                        >
-                          {confirmingSavings
-                            ? "Confirmando..."
-                            : `Confirmar ahorro (${formatMoney(
-                                budgetSummary.ahorroPendienteObjetivo,
-                                cur
-                              )})`}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={confirmingSavings}
+                            onClick={handleConfirmPendingSavings}
+                            className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
+                          >
+                            {confirmingSavings
+                              ? "Confirmando..."
+                              : `Confirmar ahorro (${formatMoney(
+                                  budgetSummary.ahorroPendienteObjetivo,
+                                  cur
+                                )})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSavingsReserveSkippedForPeriod(true)}
+                            title="Omitir la reserva de ahorro pendiente para este mes"
+                            className="shrink-0 rounded-lg border border-amber-300/90 bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-amber-950 transition hover:bg-amber-100/70 dark:border-amber-800 dark:bg-[#11161f]/70 dark:text-amber-200 dark:hover:bg-amber-950/60"
+                          >
+                            No reservar
+                          </button>
+                        </div>
                       </div>
                       <p className="mt-1 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
                         Sin reservar ahorro pendiente, tu disponible real es{" "}
@@ -359,6 +380,18 @@ export function KpiAndChartsSection() {
                         .
                       </p>
                     </div>
+                  ) : budgetSummary.ahorroPendienteObjetivo > 0.5 &&
+                    isSavingsReserveSkipped ? (
+                    <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                      Sin reserva de ahorro pendiente este mes ·{" "}
+                      <button
+                        type="button"
+                        onClick={() => setSavingsReserveSkippedForPeriod(false)}
+                        className="font-semibold text-[#111318] underline decoration-[#e2dfd6] underline-offset-2 transition hover:text-emerald-700 dark:text-[#f3f4f6] dark:decoration-[#2a3446] dark:hover:text-emerald-400"
+                      >
+                        Reactivar
+                      </button>
+                    </p>
                   ) : budgetSummary.ahorroEjecutado >
                     budgetSummary.ahorroObjetivo + 0.5 ? (
                     <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">

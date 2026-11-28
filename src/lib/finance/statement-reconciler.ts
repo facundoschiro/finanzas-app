@@ -3,7 +3,11 @@ import type {
   ParsedPdfEntry,
   ParsedPdfStatementResult,
 } from "@/lib/finance/pdf-statement-parser";
-import { getEffectiveTransactionPeriod } from "@/lib/utils";
+import {
+  addMonthsToPeriod,
+  formatPeriodLabel,
+  getEffectiveTransactionPeriod,
+} from "@/lib/utils";
 import type {
   Currency,
   Installment,
@@ -95,6 +99,257 @@ function normalizeDateToken(token: string | undefined, fallbackPeriod: string): 
   return `${fallbackPeriod}-10`;
 }
 
+interface MatcherCandidate {
+  id: string;
+  tipo: TransactionType;
+  descripcion: string;
+  rawDescripcion: string;
+  fecha: string;
+  moneda: Currency;
+  montoOriginal: number;
+  montoArs: number;
+  isInstallment: boolean;
+  cuotaActual?: number;
+  cantidadCuotas?: number;
+  isAdjacentPeriod?: boolean;
+}
+
+const MATCH_STOPWORDS = new Set([
+  "de",
+  "del",
+  "la",
+  "las",
+  "el",
+  "los",
+  "en",
+  "con",
+  "por",
+  "para",
+  "pago",
+  "compra",
+  "consumo",
+  "tarjeta",
+  "cuota",
+  "pesos",
+  "usd",
+  "ars",
+]);
+
+function normalizeMerchantText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\bcuota\s*\d+\s*(?:de|\/)\s*\d+\b/g, " ")
+    .replace(/\(\s*\d+\s*\/\s*\d+\s*\)/g, " ")
+    .replace(/\b\d{1,2}\s*(?:de|\/)\s*\d{1,2}\b/g, " ")
+    .replace(/\b(?:merpago|mercadopago|mp|payu|dlo)\s*\*\s*/g, " ")
+    .replace(/\bwww\./g, " ")
+    .replace(/\.(?:com\.ar|com|net|org|ar)\b/g, " ")
+    .replace(
+      /\b(?:pago\s+con\s+qr|pago\s+en\s+tienda\s+fisica|transferencia\s+enviada|transferencia\s+recibida)\b/g,
+      " "
+    )
+    .replace(/\b(?:s\.?a\.?|s\.?r\.?l\.?|s\.?a\.?s\.?)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function computeTextSimilarity(a: string, b: string): number {
+  const na = normalizeMerchantText(a);
+  const nb = normalizeMerchantText(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na))) {
+    return 0.88;
+  }
+
+  const tokenize = (s: string) =>
+    Array.from(
+      new Set(
+        s
+          .split(" ")
+          .filter((w) => w.length >= 2 && !MATCH_STOPWORDS.has(w))
+      )
+    );
+
+  const tokensA = tokenize(na);
+  const tokensB = tokenize(nb);
+  if (tokensA.length === 0 || tokensB.length === 0) return 0;
+
+  let matches = 0;
+  for (const ta of tokensA) {
+    const hasMatch = tokensB.some(
+      (tb) =>
+        ta === tb ||
+        (ta.length >= 4 && tb.length >= 4 && (ta.startsWith(tb) || tb.startsWith(ta)))
+    );
+    if (hasMatch) matches += 1;
+  }
+
+  return matches / Math.min(tokensA.length, tokensB.length);
+}
+
+function daysBetweenIso(a: string, b: string): number {
+  const ma = a.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const mb = b.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!ma || !mb) return Infinity;
+  const ta = Date.UTC(Number(ma[1]), Number(ma[2]) - 1, Number(ma[3]));
+  const tb = Date.UTC(Number(mb[1]), Number(mb[2]) - 1, Number(mb[3]));
+  return Math.abs(ta - tb) / 86_400_000;
+}
+
+interface MatchableEntry {
+  tipo: TransactionType;
+  descripcion: string;
+  fecha: string;
+  monto: number;
+  moneda: Currency;
+  cuotaActual?: number;
+  cantidadCuotas?: number;
+}
+
+function scoreCandidateMatch(
+  entry: MatchableEntry,
+  candidate: MatcherCandidate,
+  currentFxRate: number
+): number | null {
+  if (candidate.tipo !== entry.tipo) return null;
+
+  const entryIsMulti = Boolean(entry.cantidadCuotas && entry.cantidadCuotas > 1);
+  if (entryIsMulti && candidate.isInstallment) {
+    if (
+      entry.cuotaActual &&
+      candidate.cuotaActual &&
+      entry.cuotaActual !== candidate.cuotaActual
+    ) {
+      return null;
+    }
+    if (
+      entry.cantidadCuotas &&
+      candidate.cantidadCuotas &&
+      entry.cantidadCuotas !== candidate.cantidadCuotas
+    ) {
+      return null;
+    }
+  }
+
+  const amountArs = toArs(entry.monto, entry.moneda, currentFxRate);
+  let exactAmount = false;
+  let amountDiffPct = 1;
+
+  if (candidate.moneda === entry.moneda) {
+    const diff = Math.abs(candidate.montoOriginal - entry.monto);
+    exactAmount = diff <= (entry.moneda === "USD" ? 0.05 : 1);
+    amountDiffPct = diff / Math.max(1, candidate.montoOriginal);
+  } else {
+    const diff = Math.abs(candidate.montoArs - amountArs);
+    exactAmount = diff <= 2;
+    amountDiffPct = diff / Math.max(1, candidate.montoArs);
+  }
+
+  if (amountDiffPct > 0.02 && Math.abs(candidate.montoArs - amountArs) > 50) {
+    return null;
+  }
+
+  const textSim = computeTextSimilarity(entry.descripcion, candidate.rawDescripcion);
+  const dayDiff = daysBetweenIso(entry.fecha, candidate.fecha);
+  const installmentTypeMatches = entryIsMulti === candidate.isInstallment;
+
+  if (candidate.isAdjacentPeriod) {
+    if (
+      entryIsMulti &&
+      candidate.isInstallment &&
+      entry.cuotaActual &&
+      entry.cantidadCuotas &&
+      entry.cuotaActual === candidate.cuotaActual &&
+      entry.cantidadCuotas === candidate.cantidadCuotas &&
+      exactAmount &&
+      textSim >= 0.7
+    ) {
+      return 800;
+    }
+    return null;
+  }
+
+  if (!installmentTypeMatches && (textSim < 0.7 || !exactAmount)) {
+    return null;
+  }
+
+  // Regla A: Re-importación / coincidencia exacta de comercio + monto
+  if (
+    exactAmount &&
+    textSim >= 0.85 &&
+    (dayDiff <= 3 || (entryIsMulti && candidate.isInstallment))
+  ) {
+    return 1000 + (installmentTypeMatches ? 50 : 0) - Math.min(dayDiff, 30) * 5;
+  }
+
+  // Regla B: Mismo comercio (similitud parcial) + monto cercano en ventana de fechas
+  if (
+    textSim >= 0.45 &&
+    (exactAmount ||
+      amountDiffPct <= 0.02 ||
+      Math.abs(candidate.montoArs - amountArs) <= 50) &&
+    (dayDiff <= 10 || (entryIsMulti && candidate.isInstallment))
+  ) {
+    return (
+      500 +
+      textSim * 200 -
+      amountDiffPct * 2000 -
+      Math.min(dayDiff, 30) * 3
+    );
+  }
+
+  // Regla C: Carga manual con descripción genérica pero monto exacto en fecha casi igual
+  if (exactAmount && dayDiff <= 2 && installmentTypeMatches) {
+    return 200 - dayDiff * 20;
+  }
+
+  return null;
+}
+
+function assignBestCandidateMatches(
+  entries: Array<{ index: number; entry: MatchableEntry }>,
+  candidates: MatcherCandidate[],
+  currentFxRate: number
+): Map<number, MatcherCandidate> {
+  const scoredPairs: Array<{
+    entryIndex: number;
+    candidate: MatcherCandidate;
+    score: number;
+  }> = [];
+
+  for (const item of entries) {
+    for (const candidate of candidates) {
+      const score = scoreCandidateMatch(item.entry, candidate, currentFxRate);
+      if (score !== null) {
+        scoredPairs.push({ entryIndex: item.index, candidate, score });
+      }
+    }
+  }
+
+  scoredPairs.sort(
+    (a, b) => b.score - a.score || a.entryIndex - b.entryIndex
+  );
+
+  const assigned = new Map<number, MatcherCandidate>();
+  const usedEntries = new Set<number>();
+  const usedCandidates = new Set<string>();
+
+  for (const pair of scoredPairs) {
+    if (usedEntries.has(pair.entryIndex) || usedCandidates.has(pair.candidate.id)) {
+      continue;
+    }
+    usedEntries.add(pair.entryIndex);
+    usedCandidates.add(pair.candidate.id);
+    assigned.set(pair.entryIndex, pair.candidate);
+  }
+
+  return assigned;
+}
+
 function buildMatcherCandidates(params: {
   workspaceId: string;
   targetPeriod: string;
@@ -102,7 +357,7 @@ function buildMatcherCandidates(params: {
   existingInstallments: Installment[];
   existingPlans: InstallmentPlan[];
   currentFxRate: number;
-}) {
+}): MatcherCandidate[] {
   const {
     workspaceId,
     targetPeriod,
@@ -112,13 +367,7 @@ function buildMatcherCandidates(params: {
     currentFxRate,
   } = params;
 
-  const candidates: Array<{
-    id: string;
-    tipo: TransactionType;
-    descripcion: string;
-    fecha: string;
-    montoArs: number;
-  }> = [];
+  const candidates: MatcherCandidate[] = [];
 
   for (const t of existingTransactions) {
     if (t.workspace_id !== workspaceId) continue;
@@ -127,28 +376,50 @@ function buildMatcherCandidates(params: {
       id: t.id,
       tipo: t.tipo,
       descripcion: t.descripcion,
+      rawDescripcion: t.descripcion,
       fecha: t.fecha,
+      moneda: t.moneda,
+      montoOriginal: t.monto,
       montoArs: toArs(t.monto, t.moneda, t.fx_rate_snapshot || currentFxRate),
+      isInstallment: false,
     });
   }
 
   const planMap = new Map(
     existingPlans.filter((p) => p.workspace_id === workspaceId).map((p) => [p.id, p])
   );
+  const prevPeriod = addMonthsToPeriod(targetPeriod, -1);
+  const nextPeriod = addMonthsToPeriod(targetPeriod, 1);
+
   for (const inst of existingInstallments) {
-    if (inst.periodo_resumen !== targetPeriod) continue;
     const plan = planMap.get(inst.plan_id);
     if (!plan) continue;
+    const isExactPeriod = inst.periodo_resumen === targetPeriod;
+    const isAdjacent =
+      !isExactPeriod &&
+      plan.cantidad_cuotas > 1 &&
+      (inst.periodo_resumen === prevPeriod || inst.periodo_resumen === nextPeriod);
+    if (!isExactPeriod && !isAdjacent) continue;
+
     candidates.push({
       id: inst.id,
       tipo: "EGRESO",
-      descripcion: `${plan.descripcion} (${inst.numero_cuota}/${plan.cantidad_cuotas})`,
+      descripcion: isAdjacent
+        ? `${plan.descripcion} (${inst.numero_cuota}/${plan.cantidad_cuotas} — ya en ${formatPeriodLabel(inst.periodo_resumen)})`
+        : `${plan.descripcion} (${inst.numero_cuota}/${plan.cantidad_cuotas})`,
+      rawDescripcion: plan.descripcion,
       fecha: plan.fecha_compra,
+      moneda: plan.moneda,
+      montoOriginal: inst.monto_cuota,
       montoArs: toArs(
         inst.monto_cuota,
         plan.moneda,
         inst.fx_rate_snapshot ?? currentFxRate
       ),
+      isInstallment: plan.cantidad_cuotas > 1,
+      cuotaActual: inst.numero_cuota,
+      cantidadCuotas: plan.cantidad_cuotas,
+      isAdjacentPeriod: isAdjacent,
     });
   }
 
@@ -234,7 +505,22 @@ export function reconcileParsedPdfEntries(params: {
     existingPlans,
     currentFxRate,
   });
-  const usedMatchIds = new Set<string>();
+
+  const matchableEntries = effectiveEntries
+    .map((entry, idx) => ({ index: idx, entry }))
+    .filter(
+      ({ entry }) =>
+        entry.entryKind !== "TAX_FEE" &&
+        entry.entryKind !== "TAX_CREDIT" &&
+        entry.entryKind !== "SELF_TRANSFER" &&
+        entry.entryKind !== "CARD_PAYMENT"
+    );
+
+  const matchedByIndex = assignBestCandidateMatches(
+    matchableEntries,
+    candidates,
+    currentFxRate
+  );
 
   return effectiveEntries.map((entry, idx) => {
     const uid = `pdf-${idx}-${entry.fecha}`;
@@ -296,17 +582,7 @@ export function reconcileParsedPdfEntries(params: {
       };
     }
 
-    const amountArs = toArs(entry.monto, entry.moneda, currentFxRate);
-    const match = candidates.find((c) => {
-      if (usedMatchIds.has(c.id)) return false;
-      if (c.tipo !== entry.tipo) return false;
-      const tolerance = Math.max(50, c.montoArs * 0.02);
-      return Math.abs(c.montoArs - amountArs) <= tolerance;
-    });
-
-    if (match) {
-      usedMatchIds.add(match.id);
-    }
+    const match = matchedByIndex.get(idx);
 
     const rule = applyKeywordRules(entry.descripcion, rules, workspaceId);
 
@@ -374,13 +650,21 @@ export function parseAndReconcileStatement(params: {
     currentFxRate,
   });
 
-  const usedMatchIds = new Set<string>();
   const lines = rawText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const parsed: ReconciledStatementLine[] = [];
+  interface RawParsedTextRow {
+    idx: number;
+    fecha: string;
+    descripcion: string;
+    monto: number;
+    moneda: Currency;
+    isTax: boolean;
+  }
+
+  const rawRows: RawParsedTextRow[] = [];
 
   lines.forEach((line, idx) => {
     if (/^(fecha|date|detalle|descripcion|concepto)/i.test(line)) return;
@@ -433,15 +717,37 @@ export function parseAndReconcileStatement(params: {
 
     const lowerDesc = descripcion.toLowerCase();
     const isTax = TAX_KEYWORDS.some((kw) => lowerDesc.includes(kw));
-    const amountArs = toArs(monto, moneda, currentFxRate);
+    rawRows.push({ idx, fecha, descripcion, monto, moneda, isTax });
+  });
 
-    if (isTax) {
-      parsed.push({
-        id: `rec-${idx}-${Date.now()}`,
-        fecha,
-        descripcion,
-        monto,
-        moneda,
+  const nonTaxMatchables = rawRows
+    .map((row, rowIdx) => ({ row, rowIdx }))
+    .filter(({ row }) => !row.isTax)
+    .map(({ row, rowIdx }) => ({
+      index: rowIdx,
+      entry: {
+        tipo: "EGRESO" as const,
+        fecha: row.fecha,
+        descripcion: row.descripcion,
+        monto: row.monto,
+        moneda: row.moneda,
+      },
+    }));
+
+  const matchedByRowIdx = assignBestCandidateMatches(
+    nonTaxMatchables,
+    candidates,
+    currentFxRate
+  );
+
+  return rawRows.map((row, rowIdx) => {
+    if (row.isTax) {
+      return {
+        id: `rec-${row.idx}-${Date.now()}`,
+        fecha: row.fecha,
+        descripcion: row.descripcion,
+        monto: row.monto,
+        moneda: row.moneda,
         tipo: "EGRESO",
         status: "TAX_FEE",
         includeTaxInCardOverride: true,
@@ -449,29 +755,18 @@ export function parseAndReconcileStatement(params: {
         es_fijo: true,
         es_necesario: true,
         metodo_pago: defaultPaymentMethod,
-      });
-      return;
+      };
     }
 
-    const match = candidates.find((c) => {
-      if (usedMatchIds.has(c.id)) return false;
-      if (c.tipo !== "EGRESO") return false;
-      const tolerance = Math.max(50, c.montoArs * 0.02);
-      return Math.abs(c.montoArs - amountArs) <= tolerance;
-    });
+    const match = matchedByRowIdx.get(rowIdx);
+    const rule = applyKeywordRules(row.descripcion, rules, workspaceId);
 
-    if (match) {
-      usedMatchIds.add(match.id);
-    }
-
-    const rule = applyKeywordRules(descripcion, rules, workspaceId);
-
-    parsed.push({
-      id: `rec-${idx}-${Date.now()}`,
-      fecha,
-      descripcion,
-      monto,
-      moneda,
+    return {
+      id: `rec-${row.idx}-${Date.now()}`,
+      fecha: row.fecha,
+      descripcion: row.descripcion,
+      monto: row.monto,
+      moneda: row.moneda,
       tipo: "EGRESO",
       status: match ? "MATCHED" : "NEW",
       includeTaxInCardOverride: false,
@@ -483,10 +778,8 @@ export function parseAndReconcileStatement(params: {
       matchedDescripcion: match?.descripcion,
       matchedFecha: match?.fecha,
       matchedMontoArs: match ? Math.round(match.montoArs) : undefined,
-    });
+    };
   });
-
-  return parsed;
 }
 
 export function buildSampleStatementForPeriod(period: string): string {

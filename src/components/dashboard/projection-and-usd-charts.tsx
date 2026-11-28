@@ -20,6 +20,86 @@ import { formatMoney } from "@/lib/utils";
 const CARD_PALETTE_LIGHT = ["#111318", "#0284c7", "#059669", "#d97706", "#4f46e5"];
 const CARD_PALETTE_DARK = ["#34d399", "#38bdf8", "#818cf8", "#fbbf24", "#fb7185"];
 
+interface CommitmentsTooltipEntry {
+  name?: string | number;
+  value?: number | string | Array<number | string>;
+  color?: string;
+  payload?: { total?: number };
+}
+
+function CommitmentsTooltip({
+  active,
+  payload,
+  label,
+  isDark,
+}: {
+  active?: boolean;
+  payload?: readonly CommitmentsTooltipEntry[];
+  label?: string | number;
+  isDark: boolean;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+
+  const fallbackSum = payload.reduce(
+    (acc, item) => acc + (Number(item.value ?? 0) || 0),
+    0
+  );
+  const rawTotal = payload[0]?.payload?.total;
+  const total =
+    typeof rawTotal === "number" && Number.isFinite(rawTotal)
+      ? rawTotal
+      : fallbackSum;
+
+  const visibleItems = payload.filter(
+    (item) => (Number(item.value ?? 0) || 0) > 0
+  );
+  const itemsToRender =
+    visibleItems.length > 0 ? visibleItems : payload.slice(0, 1);
+
+  return (
+    <div
+      className={`min-w-[190px] rounded-xl border px-3 py-2.5 text-xs ${
+        isDark
+          ? "border-[#2a3446] bg-[#11161f] text-[#f3f4f6]"
+          : "border-[#e2dfd6] bg-white text-[#111318] shadow-[0_8px_20px_rgba(17,19,24,0.08)]"
+      }`}
+    >
+      <p className="mb-1.5 font-bold">{label}</p>
+      {total <= 0 ? (
+        <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+          Sin cuotas pendientes
+        </p>
+      ) : (
+        <div className="space-y-1">
+          {itemsToRender.map((item, idx) => (
+            <div
+              key={`${String(item.name ?? idx)}-${idx}`}
+              className="flex items-center justify-between gap-4"
+            >
+              <span className="flex items-center gap-1.5 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: item.color ?? "#64748b" }}
+                />
+                {item.name}
+              </span>
+              <span className="font-mono-num font-semibold">
+                {formatMoney(Number(item.value ?? 0) || 0, "ARS")}
+              </span>
+            </div>
+          ))}
+          <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[#e2dfd6] pt-1.5 font-bold dark:border-[#2a3446]">
+            <span>Total</span>
+            <span className="font-mono-num">
+              {formatMoney(total, "ARS")}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ProjectionAndUsdCharts() {
   const { futureCommitments, historicalUsdSeries, theme, state } = useFinance();
 
@@ -96,8 +176,14 @@ export function ProjectionAndUsdCharts() {
                   }
                 />
                 <Tooltip
-                  contentStyle={chartTooltipStyle}
-                  formatter={(val) => formatMoney(Number(val ?? 0), "ARS")}
+                  content={(props) => (
+                    <CommitmentsTooltip
+                      active={props.active}
+                      label={props.label}
+                      payload={props.payload as readonly CommitmentsTooltipEntry[] | undefined}
+                      isDark={isDark}
+                    />
+                  )}
                 />
                 <Legend wrapperStyle={{ fontSize: 11, color: chartTickStyle.fill }} />
                 {cardNames.length === 0 ? (

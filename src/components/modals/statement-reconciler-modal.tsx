@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
-import { Badge, Modal } from "@/components/ui/primitives";
+import { Badge, ExpenseClassificationPill, Modal } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
 import type {
   ColumnMapping,
@@ -124,8 +124,7 @@ export function StatementReconcilerModal() {
     const nextSource = isBankAccount ? "MERCADO_PAGO" : "CREDIT_CARD";
     setSourceType(nextSource);
 
-    const nextPeriod = parsed.statementPeriod ?? selectedPeriod;
-    setTargetPeriod(nextPeriod);
+    const periodToUse = targetPeriod || selectedPeriod;
 
     // Preseleccionar tarjeta coincidente por nombre si existe
     if (
@@ -139,7 +138,7 @@ export function StatementReconcilerModal() {
       if (matchCard) setCardId(matchCard.id);
     }
 
-    rebuildFromParsedPdf(parsed, consolidateYields, consolidateTolls, nextPeriod);
+    rebuildFromParsedPdf(parsed, consolidateYields, consolidateTolls, periodToUse);
   };
 
   const handleApplyManualMapping = () => {
@@ -370,6 +369,27 @@ export function StatementReconcilerModal() {
               }}
               className={`${inputClass} font-mono-num`}
             />
+            {parsedPdf?.statementPeriod &&
+              parsedPdf.statementPeriod !== targetPeriod && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const suggested = parsedPdf.statementPeriod!;
+                    setTargetPeriod(suggested);
+                    rebuildFromParsedPdf(
+                      parsedPdf,
+                      consolidateYields,
+                      consolidateTolls,
+                      suggested
+                    );
+                  }}
+                  className="mt-1 text-left text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                >
+                  {parsedPdf.dueDate
+                    ? `El vencimiento cae en ${formatPeriodLong(parsedPdf.statementPeriod)} → Cambiar a ese mes`
+                    : `El archivo sugiere ${formatPeriodLong(parsedPdf.statementPeriod)} → Cambiar`}
+                </button>
+              )}
           </div>
         </div>
 
@@ -745,21 +765,21 @@ export function StatementReconcilerModal() {
                         </select>
 
                         {line.tipo === "EGRESO" && (
-                          <button
-                            type="button"
-                            onClick={() =>
+                          <ExpenseClassificationPill
+                            compact
+                            esFijo={line.es_fijo}
+                            esNecesario={line.es_necesario}
+                            onToggleFijo={() =>
+                              updateLine(line.id, {
+                                es_fijo: !line.es_fijo,
+                              })
+                            }
+                            onToggleNecesario={() =>
                               updateLine(line.id, {
                                 es_necesario: !line.es_necesario,
                               })
                             }
-                            className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
-                              line.es_necesario
-                                ? "bg-sky-600 text-white"
-                                : "bg-amber-500 text-white dark:text-[#0a0d12]"
-                            }`}
-                          >
-                            {line.es_necesario ? "Necesario" : "Evitable"}
-                          </button>
+                          />
                         )}
 
                         <button

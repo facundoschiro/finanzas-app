@@ -136,6 +136,7 @@ export interface InstallmentPlan {
   moneda: Currency;
   cantidad_cuotas: number;
   fecha_compra: string; // YYYY-MM-DD
+  es_fijo?: boolean;
   es_necesario: boolean;
   category_id: string | null;
   origen_fondos: FundOrigin | null;

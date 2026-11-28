@@ -10,7 +10,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
-import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
+import {
+  Badge,
+  Card,
+  CardContent,
+  CardHeader,
+  ExpenseClassificationPill,
+} from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
 import {
   compareInstallmentsVsCash,
@@ -35,6 +41,9 @@ export function CardsView() {
     upsertCardStatementOverride,
     openQuickTxModal,
     markStatementPaid,
+    deleteInstallmentPlan,
+    toggleInstallmentPlanFijo,
+    toggleInstallmentPlanNecesario,
   } = useFinance();
 
   const wsCards = useMemo(
@@ -576,15 +585,24 @@ export function CardsView() {
                     {items.map(({ inst, plan }) => (
                       <div
                         key={inst.id}
-                        className="flex items-center justify-between rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]"
                       >
-                        <div>
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
                             {plan.descripcion}
-                          </span>{" "}
+                          </span>
                           <span className="font-mono-num text-[#747b88] dark:text-[#9ca3af]">
                             ({inst.numero_cuota}/{plan.cantidad_cuotas})
                           </span>
+                          <ExpenseClassificationPill
+                            compact
+                            esFijo={Boolean(plan.es_fijo)}
+                            esNecesario={plan.es_necesario}
+                            onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
+                            onToggleNecesario={() =>
+                              toggleInstallmentPlanNecesario(plan.id)
+                            }
+                          />
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
@@ -595,6 +613,14 @@ export function CardsView() {
                           >
                             {inst.estado}
                           </Badge>
+                          <button
+                            type="button"
+                            onClick={() => deleteInstallmentPlan(plan.id)}
+                            className="rounded-lg p-1 text-[#747b88] transition hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            title="Eliminar compra/plan de tarjeta"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </div>
                     ))}

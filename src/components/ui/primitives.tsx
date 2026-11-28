@@ -79,6 +79,57 @@ export function Badge({
   );
 }
 
+export function ExpenseClassificationPill({
+  esFijo,
+  esNecesario,
+  onToggleFijo,
+  onToggleNecesario,
+  compact = false,
+}: {
+  esFijo: boolean;
+  esNecesario: boolean;
+  onToggleFijo: () => void;
+  onToggleNecesario: () => void;
+  compact?: boolean;
+}) {
+  const padClass = compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]";
+
+  return (
+    <span className="inline-flex shrink-0 items-center overflow-hidden rounded-full border border-[#e2dfd6] dark:border-[#2a3446]">
+      <button
+        type="button"
+        onClick={onToggleFijo}
+        title="Cambiar entre Fijo y Variable"
+        aria-label={`Clasificación de frecuencia: ${esFijo ? "Fijo" : "Variable"}. Tocá para cambiar a ${esFijo ? "Variable" : "Fijo"}.`}
+        className={cn(
+          "cursor-pointer border-r border-[#e2dfd6] font-semibold transition dark:border-[#2a3446]",
+          padClass,
+          esFijo
+            ? "bg-[#111318]/8 text-[#111318] hover:bg-[#111318]/15 dark:bg-white/12 dark:text-[#f3f4f6] dark:hover:bg-white/20"
+            : "bg-[#f5f4f0] text-[#5c6370] hover:bg-[#e7e5dd] dark:bg-[#171d29] dark:text-[#9ca3af] dark:hover:bg-[#222a3a]"
+        )}
+      >
+        {esFijo ? "Fijo" : "Variable"}
+      </button>
+      <button
+        type="button"
+        onClick={onToggleNecesario}
+        title="Cambiar entre Necesario y Evitable"
+        aria-label={`Clasificación de prioridad: ${esNecesario ? "Necesario" : "Evitable"}. Tocá para cambiar a ${esNecesario ? "Evitable" : "Necesario"}.`}
+        className={cn(
+          "cursor-pointer font-semibold transition",
+          padClass,
+          esNecesario
+            ? "bg-sky-100/80 text-sky-900 hover:bg-sky-200/80 dark:bg-sky-950/80 dark:text-sky-300 dark:hover:bg-sky-900/80"
+            : "bg-amber-100/90 text-amber-950 hover:bg-amber-200/80 dark:bg-amber-950/80 dark:text-amber-300 dark:hover:bg-amber-900/80"
+        )}
+      >
+        {esNecesario ? "Necesario" : "Evitable"}
+      </button>
+    </span>
+  );
+}
+
 export function Modal({
   open,
   onClose,

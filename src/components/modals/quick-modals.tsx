@@ -321,6 +321,7 @@ export function QuickTransactionModal({
           moneda,
           cantidad_cuotas: cuotasNum,
           fecha_compra: fecha,
+          es_fijo: cuotasNum === 1 ? esFijo : false,
           es_necesario: esNecesario,
           category_id: categoryId || null,
           first_period_override: targetFirst,

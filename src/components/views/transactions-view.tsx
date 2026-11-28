@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -14,7 +15,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
+import {
+  Badge,
+  Card,
+  CardContent,
+  CardHeader,
+  ExpenseClassificationPill,
+} from "@/components/ui/primitives";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
 import { useFinance, type QuadrantFilter } from "@/context/finance-context";
 import { downloadTextFile } from "@/lib/finance/browser-download";
@@ -25,7 +32,37 @@ import {
   formatPeriodLabel,
   getEffectiveTransactionPeriod,
 } from "@/lib/utils";
-import type { RecurringTemplate, TransactionType } from "@/types/finance";
+import type {
+  CardStatementOverride,
+  Installment,
+  InstallmentPlan,
+  RecurringTemplate,
+  Transaction,
+  TransactionType,
+} from "@/types/finance";
+
+type UnifiedMovementRow =
+  | {
+      kind: "TRANSACTION";
+      id: string;
+      sortDate: string;
+      tx: Transaction;
+    }
+  | {
+      kind: "INSTALLMENT";
+      id: string;
+      sortDate: string;
+      inst: Installment;
+      plan: InstallmentPlan;
+      cardName: string;
+    }
+  | {
+      kind: "CARD_TAX";
+      id: string;
+      sortDate: string;
+      ov: CardStatementOverride;
+      cardName: string;
+    };
 
 function RecurringTemplateRow({
   template,
@@ -161,11 +198,17 @@ export function TransactionsView() {
     budgetSummary,
     transactionsQuadrantFilter,
     setTransactionsQuadrantFilter,
+    toggleTransactionFijo,
     toggleTransactionNecesario,
+    toggleInstallmentPlanFijo,
+    toggleInstallmentPlanNecesario,
     deleteTransaction,
+    deleteInstallmentPlan,
+    clearTransactionsBulk,
     updateTransactionFxRate,
     confirmRecurringTemplateForPeriod,
     deleteRecurringTemplate,
+    showSuccessToast,
   } = useFinance();
 
   const [search, setSearch] = useState("");
@@ -176,6 +219,14 @@ export function TransactionsView() {
   const [editingFxTxId, setEditingFxTxId] = useState<string | null>(null);
   const [editingFxValue, setEditingFxValue] = useState<string>("");
   const [showRecurringManager, setShowRecurringManager] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [includeCardItemsOnClear, setIncludeCardItemsOnClear] = useState(false);
+  const [clearingMonth, setClearingMonth] = useState(false);
+
+  useEffect(() => {
+    setShowClearConfirm(false);
+    setIncludeCardItemsOnClear(false);
+  }, [selectedPeriod, activeWorkspace.id]);
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
@@ -218,6 +269,65 @@ export function TransactionsView() {
     [monthTransactions]
   );
 
+  const cardMap = useMemo(
+    () => new Map(state.creditCards.map((c) => [c.id, c])),
+    [state.creditCards]
+  );
+
+  const monthInstallments = useMemo(() => {
+    const wsPlans = new Map(
+      state.installmentPlans
+        .filter((p) => p.workspace_id === activeWorkspace.id)
+        .map((p) => [p.id, p])
+    );
+    const list: Array<{
+      inst: Installment;
+      plan: InstallmentPlan;
+      cardName: string;
+    }> = [];
+    for (const inst of state.installments) {
+      if (inst.periodo_resumen !== selectedPeriod) continue;
+      const plan = wsPlans.get(inst.plan_id);
+      if (!plan) continue;
+      const cardName = cardMap.get(plan.card_id)?.nombre ?? "Tarjeta";
+      list.push({ inst, plan, cardName });
+    }
+    return list.sort((a, b) =>
+      b.plan.fecha_compra.localeCompare(a.plan.fecha_compra)
+    );
+  }, [state.installmentPlans, state.installments, activeWorkspace.id, selectedPeriod, cardMap]);
+
+  const monthCardTaxes = useMemo(
+    () =>
+      state.cardStatementOverrides
+        .filter(
+          (o) =>
+            o.workspace_id === activeWorkspace.id &&
+            o.periodo === selectedPeriod &&
+            o.impuestos_resumen_ars > 0
+        )
+        .map((ov) => ({
+          ov,
+          cardName: cardMap.get(ov.card_id)?.nombre ?? "Tarjeta",
+        })),
+    [state.cardStatementOverrides, activeWorkspace.id, selectedPeriod, cardMap]
+  );
+
+  const periodCardPlanCount = useMemo(
+    () => new Set(monthInstallments.map((item) => item.plan.id)).size,
+    [monthInstallments]
+  );
+
+  const periodCardTaxCount = monthCardTaxes.length;
+
+  const hasCardItemsToClear =
+    periodCardPlanCount > 0 || periodCardTaxCount > 0;
+
+  const totalMonthItems =
+    monthTransactions.length + monthInstallments.length + monthCardTaxes.length;
+
+  const hasAnythingToClear = totalMonthItems > 0;
+
   const pendingTemplates = useMemo(
     () =>
       wsTemplates.filter(
@@ -226,31 +336,79 @@ export function TransactionsView() {
     [wsTemplates, confirmedTemplateNames]
   );
 
-  const filtered = useMemo(() => {
-    return monthTransactions.filter((t) => {
-      if (
-        search.trim() &&
-        !t.descripcion.toLowerCase().includes(search.trim().toLowerCase())
-      ) {
-        return false;
-      }
-      if (tipoFilter !== "ALL" && t.tipo !== tipoFilter) return false;
-      if (currencyFilter !== "ALL" && t.moneda !== currencyFilter) return false;
+  const allMonthRows = useMemo<UnifiedMovementRow[]>(() => {
+    const rows: UnifiedMovementRow[] = [
+      ...monthTransactions.map((tx) => ({
+        kind: "TRANSACTION" as const,
+        id: tx.id,
+        sortDate: tx.fecha,
+        tx,
+      })),
+      ...monthInstallments.map(({ inst, plan, cardName }) => ({
+        kind: "INSTALLMENT" as const,
+        id: `inst-${inst.id}`,
+        sortDate: plan.fecha_compra,
+        inst,
+        plan,
+        cardName,
+      })),
+      ...monthCardTaxes.map(({ ov, cardName }) => ({
+        kind: "CARD_TAX" as const,
+        id: `tax-${ov.id}`,
+        sortDate: ov.fecha_vencimiento_real ?? `${selectedPeriod}-10`,
+        ov,
+        cardName,
+      })),
+    ];
+    return rows.sort((a, b) => b.sortDate.localeCompare(a.sortDate));
+  }, [monthTransactions, monthInstallments, monthCardTaxes, selectedPeriod]);
+
+  const filteredRows = useMemo(() => {
+    const searchNorm = search.trim().toLowerCase();
+    return allMonthRows.filter((row) => {
+      const meta =
+        row.kind === "TRANSACTION"
+          ? {
+              tipo: row.tx.tipo,
+              moneda: row.tx.moneda,
+              es_fijo: row.tx.es_fijo,
+              es_necesario: row.tx.es_necesario,
+              searchText: row.tx.descripcion.toLowerCase(),
+            }
+          : row.kind === "INSTALLMENT"
+            ? {
+                tipo: "EGRESO" as TransactionType,
+                moneda: row.plan.moneda,
+                es_fijo: Boolean(row.plan.es_fijo),
+                es_necesario: row.plan.es_necesario,
+                searchText: `${row.plan.descripcion} ${row.cardName}`.toLowerCase(),
+              }
+            : {
+                tipo: "EGRESO" as TransactionType,
+                moneda: "ARS" as const,
+                es_fijo: true,
+                es_necesario: true,
+                searchText: `impuestos y cargos resumen ${row.cardName}`.toLowerCase(),
+              };
+
+      if (searchNorm && !meta.searchText.includes(searchNorm)) return false;
+      if (tipoFilter !== "ALL" && meta.tipo !== tipoFilter) return false;
+      if (currencyFilter !== "ALL" && meta.moneda !== currencyFilter) return false;
 
       if (quadrant !== "ALL") {
-        if (t.tipo !== "EGRESO") return false;
-        if (quadrant === "FIJO_NECESARIO" && !(t.es_fijo && t.es_necesario))
+        if (meta.tipo !== "EGRESO") return false;
+        if (quadrant === "FIJO_NECESARIO" && !(meta.es_fijo && meta.es_necesario))
           return false;
-        if (quadrant === "FIJO_EVITABLE" && !(t.es_fijo && !t.es_necesario))
+        if (quadrant === "FIJO_EVITABLE" && !(meta.es_fijo && !meta.es_necesario))
           return false;
-        if (quadrant === "VAR_NECESARIO" && !(!t.es_fijo && t.es_necesario))
+        if (quadrant === "VAR_NECESARIO" && !(!meta.es_fijo && meta.es_necesario))
           return false;
-        if (quadrant === "VAR_EVITABLE" && !(!t.es_fijo && !t.es_necesario))
+        if (quadrant === "VAR_EVITABLE" && !(!meta.es_fijo && !meta.es_necesario))
           return false;
       }
       return true;
     });
-  }, [monthTransactions, search, tipoFilter, quadrant, currencyFilter]);
+  }, [allMonthRows, search, tipoFilter, quadrant, currencyFilter]);
 
   return (
     <div className="space-y-5">
@@ -301,7 +459,7 @@ export function TransactionsView() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-lg font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Movimientos del período ({filtered.length})
+                Movimientos del período ({filteredRows.length})
               </h2>
               <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
                 Espacio: {activeWorkspace.nombre} / {selectedPeriod}
@@ -349,10 +507,174 @@ export function TransactionsView() {
                 source="MERCADO_PAGO"
                 label="Importar PDF / Excel"
               />
+              {hasAnythingToClear && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!showClearConfirm) {
+                      setIncludeCardItemsOnClear(hasCardItemsToClear);
+                      setShowClearConfirm(true);
+                    } else {
+                      setShowClearConfirm(false);
+                    }
+                  }}
+                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    showClearConfirm
+                      ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                      : "border-[#e2dfd6] bg-white text-[#747b88] hover:border-rose-200 hover:bg-rose-50/70 hover:text-rose-700 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#9ca3af] dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+                  }`}
+                  title="Borrar en lote los movimientos cargados en este período"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Limpiar mes
+                </button>
+              )}
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {showClearConfirm && hasAnythingToClear && (
+            <div className="space-y-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs dark:border-rose-900/60 dark:bg-rose-950/25">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-bold text-rose-950 dark:text-rose-200">
+                    ¿Limpiar {formatPeriodLabel(selectedPeriod)} en {activeWorkspace.nombre}?
+                  </p>
+                  <p className="text-[#49505b] dark:text-[#d1d5db]">
+                    Hay{" "}
+                    <strong className="font-mono-num">
+                      {monthTransactions.length}
+                    </strong>{" "}
+                    movimiento{monthTransactions.length === 1 ? "" : "s"}
+                    {monthInstallments.length > 0 && (
+                      <>
+                        ,{" "}
+                        <strong className="font-mono-num">
+                          {monthInstallments.length}
+                        </strong>{" "}
+                        cuota{monthInstallments.length === 1 ? "" : "s"} de tarjeta
+                      </>
+                    )}
+                    {monthCardTaxes.length > 0 && (
+                      <>
+                        {" "}
+                        y{" "}
+                        <strong className="font-mono-num">
+                          {monthCardTaxes.length}
+                        </strong>{" "}
+                        impuesto{monthCardTaxes.length === 1 ? "" : "s"} de resumen
+                      </>
+                    )}{" "}
+                    en este mes. No afecta tus plantillas recurrentes ni otros meses.
+                  </p>
+                </div>
+              </div>
+
+              {hasCardItemsToClear && (
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-rose-200/80 bg-white/80 px-2.5 py-2 text-[11px] font-medium text-[#111318] dark:border-rose-900/50 dark:bg-[#11161f]/70 dark:text-[#f3f4f6]">
+                  <input
+                    type="checkbox"
+                    checked={includeCardItemsOnClear}
+                    onChange={(e) => setIncludeCardItemsOnClear(e.target.checked)}
+                  />
+                  <span>
+                    Incluir cuotas e impuestos de tarjeta de este mes (
+                    {periodCardPlanCount} plan{periodCardPlanCount === 1 ? "" : "es"}
+                    {periodCardTaxCount > 0
+                      ? ` y ${periodCardTaxCount} ajuste${periodCardTaxCount === 1 ? "" : "s"} de impuestos`
+                      : ""}
+                    )
+                  </span>
+                </label>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowClearConfirm(false);
+                    setIncludeCardItemsOnClear(false);
+                  }}
+                  className="rounded-lg border border-[#e2dfd6] bg-white px-3 py-1.5 font-semibold text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+                >
+                  Cancelar
+                </button>
+                {filteredRows.length > 0 && filteredRows.length < totalMonthItems && (
+                  <button
+                    type="button"
+                    disabled={clearingMonth}
+                    onClick={async () => {
+                      setClearingMonth(true);
+                      try {
+                        const res = await clearTransactionsBulk({
+                          transactionIds: filteredRows
+                            .filter((r) => r.kind === "TRANSACTION")
+                            .map((r) => r.tx.id),
+                          planIds: Array.from(
+                            new Set(
+                              filteredRows
+                                .filter((r) => r.kind === "INSTALLMENT")
+                                .map((r) => r.plan.id)
+                            )
+                          ),
+                          overrideIds: filteredRows
+                            .filter((r) => r.kind === "CARD_TAX")
+                            .map((r) => r.ov.id),
+                        });
+                        setShowClearConfirm(false);
+                        setIncludeCardItemsOnClear(false);
+                        showSuccessToast({
+                          message: `Se borraron ${res.deletedTransactions} movimiento(s)${res.deletedPlans > 0 ? ` y ${res.deletedPlans} plan(es) de tarjeta` : ""} filtrados de ${formatPeriodLabel(selectedPeriod)}.`,
+                        });
+                      } finally {
+                        setClearingMonth(false);
+                      }
+                    }}
+                    className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-[#11161f] dark:text-rose-300"
+                  >
+                    Borrar solo {filteredRows.length} filtrados
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    clearingMonth ||
+                    (monthTransactions.length === 0 && !includeCardItemsOnClear)
+                  }
+                  onClick={async () => {
+                    setClearingMonth(true);
+                    try {
+                      const res = await clearTransactionsBulk({
+                        transactionIds: monthTransactions.map((t) => t.id),
+                        includePeriodCardItems: includeCardItemsOnClear
+                          ? { period: selectedPeriod }
+                          : undefined,
+                      });
+                      setShowClearConfirm(false);
+                      setIncludeCardItemsOnClear(false);
+                      const cardNote =
+                        res.deletedPlans > 0
+                          ? ` y ${res.deletedPlans} plan(es) de tarjeta`
+                          : includeCardItemsOnClear
+                            ? " e ítems de tarjeta"
+                            : "";
+                      showSuccessToast({
+                        message: `Se limpiaron ${res.deletedTransactions} movimiento(s)${cardNote} de ${formatPeriodLabel(selectedPeriod)}.`,
+                      });
+                    } finally {
+                      setClearingMonth(false);
+                    }
+                  }}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {clearingMonth
+                    ? "Borrando..."
+                    : `Borrar todo el mes (${monthTransactions.length + (includeCardItemsOnClear ? monthInstallments.length + monthCardTaxes.length : 0)})`}
+                </button>
+              </div>
+            </div>
+          )}
           {showRecurringManager && wsTemplates.length > 0 && (
             <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-800/60 dark:bg-indigo-950/20">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -461,13 +783,134 @@ export function TransactionsView() {
             </select>
           </div>
 
-          {filtered.length === 0 ? (
+          {filteredRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#e2dfd6] py-10 text-center text-sm text-[#747b88] dark:border-[#2a3446] dark:text-[#9ca3af]">
               No hay movimientos que coincidan con los filtros en este período.
             </div>
           ) : (
             <div className="divide-y divide-[#e2dfd6] rounded-xl border border-[#e2dfd6] bg-[#faf9f6]/60 dark:divide-[#1f2735] dark:border-[#1f2735] dark:bg-[#0d1118]/60">
-              {filtered.map((tx) => {
+              <div className="px-4 py-2 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                Tip: tocá <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">Fijo/Variable</span> o{" "}
+                <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">Necesario/Evitable</span>{" "}
+                en cualquier gasto para cambiarlo al instante.
+              </div>
+              {filteredRows.map((row) => {
+                if (row.kind === "INSTALLMENT") {
+                  const { inst, plan, cardName } = row;
+                  const cat = plan.category_id ? catMap.get(plan.category_id) : null;
+                  const payer = memberMap.get(plan.paid_by_user_id);
+                  const dual = formatDualMoney(
+                    inst.monto_cuota,
+                    plan.moneda,
+                    inst.fx_rate_snapshot ?? currentFxRate
+                  );
+                  return (
+                    <div
+                      key={row.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-white dark:hover:bg-[#171d29]/80"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                            {plan.descripcion}
+                          </span>
+                          <Badge variant="indigo">
+                            {plan.cantidad_cuotas > 1
+                              ? `Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas}`
+                              : "Tarjeta 1 pago"}
+                          </Badge>
+                          <ExpenseClassificationPill
+                            esFijo={Boolean(plan.es_fijo)}
+                            esNecesario={plan.es_necesario}
+                            onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
+                            onToggleNecesario={() =>
+                              toggleInstallmentPlanNecesario(plan.id)
+                            }
+                          />
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                          <span className="font-mono-num">{plan.fecha_compra}</span> ·{" "}
+                          {cat?.nombre ?? "General"} · Tarjeta {cardName}
+                          {activeWorkspace.tipo === "SHARED" && payer
+                            ? ` · Pagó ${payer}`
+                            : ""}
+                          {" · "}
+                          {inst.estado === "PAGADA" ? "Pagada" : "Pendiente resumen"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                            -{dual.primary}
+                          </span>
+                          <span className="font-mono-num block text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                            {dual.secondary}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => deleteInstallmentPlan(plan.id)}
+                          className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                          title="Eliminar compra/plan de tarjeta (todas sus cuotas)"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (row.kind === "CARD_TAX") {
+                  const { ov, cardName } = row;
+                  const dual = formatDualMoney(
+                    ov.impuestos_resumen_ars,
+                    "ARS",
+                    currentFxRate
+                  );
+                  return (
+                    <div
+                      key={row.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-white dark:hover:bg-[#171d29]/80"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                            Impuestos y cargos resumen ({cardName})
+                          </span>
+                          <Badge variant="info">Fijo · Necesario</Badge>
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                          <span className="font-mono-num">{row.sortDate}</span> · Resumen tarjeta {cardName}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                            -{dual.primary}
+                          </span>
+                          <span className="font-mono-num block text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                            {dual.secondary}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            clearTransactionsBulk({
+                              transactionIds: [],
+                              overrideIds: [ov.id],
+                            })
+                          }
+                          className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                          title="Eliminar ajuste de impuestos del resumen"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const tx = row.tx;
                 const cat = tx.category_id ? catMap.get(tx.category_id) : null;
                 const payer = memberMap.get(tx.paid_by_user_id);
                 const dual = formatDualMoney(
@@ -488,23 +931,22 @@ export function TransactionsView() {
                         <span className="truncate text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
                           {tx.descripcion}
                         </span>
-                        <Badge
-                          variant={
-                            tx.tipo === "INGRESO"
-                              ? "success"
-                              : tx.tipo === "AHORRO"
-                                ? "indigo"
-                                : tx.es_necesario
-                                  ? "info"
-                                  : "warning"
-                          }
-                        >
-                          {tx.tipo === "INGRESO"
-                            ? "Ingreso"
-                            : tx.tipo === "AHORRO"
-                              ? "Ahorro/Inv."
-                              : `${tx.es_fijo ? "Fijo" : "Var"} · ${tx.es_necesario ? "Necesario" : "Evitable"}`}
-                        </Badge>
+                        {tx.tipo === "EGRESO" ? (
+                          <ExpenseClassificationPill
+                            esFijo={tx.es_fijo}
+                            esNecesario={tx.es_necesario}
+                            onToggleFijo={() => toggleTransactionFijo(tx.id)}
+                            onToggleNecesario={() => toggleTransactionNecesario(tx.id)}
+                          />
+                        ) : (
+                          <Badge
+                            variant={
+                              tx.tipo === "INGRESO" ? "success" : "indigo"
+                            }
+                          >
+                            {tx.tipo === "INGRESO" ? "Ingreso" : "Ahorro/Inv."}
+                          </Badge>
+                        )}
                         {differsFromCalendar && (
                           <Badge variant="default">
                             <CalendarClock className="h-3 w-3" /> Imputa {formatPeriodLabel(effPeriod)}
@@ -631,16 +1073,6 @@ export function TransactionsView() {
                           {dual.secondary}
                         </span>
                       </div>
-
-                      {tx.tipo === "EGRESO" && (
-                        <button
-                          type="button"
-                          onClick={() => toggleTransactionNecesario(tx.id)}
-                          className="rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#f5f4f0] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db] dark:hover:bg-[#1f2735]"
-                        >
-                          {tx.es_necesario ? "A Evitable" : "A Necesario"}
-                        </button>
-                      )}
 
                       <button
                         type="button"

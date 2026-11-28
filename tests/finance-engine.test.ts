@@ -1132,3 +1132,402 @@ test("Estado inicial limpio (buildCleanStateSnapshot) arranca en cero y calcula 
   });
   assert.equal(afterSync.ingresosTotales, 2000 * 1480);
 });
+
+test("Cuotas y consumos de tarjeta con es_fijo=true impactan en Fijo de la matriz 2x2", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const curPeriod = getCurrentPeriod();
+
+  const card = {
+    id: "card-1",
+    workspace_id: wsPersonal.id,
+    owner_user_id: "u1",
+    nombre: "Visa",
+    dia_cierre_habitual: 20,
+    dia_vencimiento_habitual: 4,
+  };
+
+  const fixedPlan = {
+    id: "plan-fixed",
+    workspace_id: wsPersonal.id,
+    card_id: card.id,
+    paid_by_user_id: "u1",
+    descripcion: "Internet Fibra",
+    monto_total: 40000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 1,
+    fecha_compra: `${curPeriod}-10`,
+    es_fijo: true,
+    es_necesario: true,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+
+  const variablePlan = {
+    id: "plan-var",
+    workspace_id: wsPersonal.id,
+    card_id: card.id,
+    paid_by_user_id: "u1",
+    descripcion: "Zapatillas",
+    monto_total: 60000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 2,
+    fecha_compra: `${curPeriod}-11`,
+    es_necesario: false,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+
+  const insts = [
+    {
+      id: "i-fixed",
+      plan_id: fixedPlan.id,
+      numero_cuota: 1,
+      monto_cuota: 40000,
+      periodo_resumen: curPeriod,
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+    {
+      id: "i-var",
+      plan_id: variablePlan.id,
+      numero_cuota: 1,
+      monto_cuota: 30000,
+      periodo_resumen: curPeriod,
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+  ];
+
+  const summary = calculateUnifiedBudget({
+    workspace: wsPersonal,
+    transactions: [],
+    plans: [fixedPlan, variablePlan],
+    installments: insts,
+    cards: [card],
+    period: curPeriod,
+    displayCurrency: "ARS",
+    currentFxRate: 1480,
+  });
+
+  assert.equal(summary.matrix2x2.fijoNecesario, 40000);
+  assert.equal(summary.matrix2x2.variableNecesario, 0);
+  assert.equal(summary.matrix2x2.variableEvitable, 30000);
+  const fixedItem = summary.gastosDelMes.find((g) => g.id === "i-fixed");
+  const varItem = summary.gastosDelMes.find((g) => g.id === "i-var");
+  assert.equal(fixedItem?.es_fijo, true);
+  assert.equal(varItem?.es_fijo, false);
+});
+
+test("Conciliador evita falsos positivos por monto similar y garantiza idempotencia al re-importar", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const targetPeriod = "2026-11";
+
+  // 1. Caso real reportado: comercios y montos cercanos NO deben cruzarse con otros comercios distintos
+  const existingTxs = [
+    {
+      id: "tx-lorien",
+      workspace_id: wsPersonal.id,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Lorien bakehouse",
+      monto: 41000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1480,
+      es_fijo: false,
+      es_necesario: false,
+      category_id: null,
+      metodo_pago: "CREDITO" as const,
+      fecha: "2026-11-25",
+      periodo_presupuestario: targetPeriod,
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+  ];
+  const existingPlans = [
+    {
+      id: "plan-jbl",
+      workspace_id: wsPersonal.id,
+      card_id: "card-visa",
+      paid_by_user_id: "u1",
+      descripcion: "JBL",
+      monto_total: 327000,
+      moneda: "ARS" as const,
+      cantidad_cuotas: 3,
+      fecha_compra: "2026-10-27",
+      es_necesario: false,
+      category_id: null,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+    },
+  ];
+  const existingInsts = [
+    {
+      id: "inst-jbl-2",
+      plan_id: "plan-jbl",
+      numero_cuota: 2,
+      monto_cuota: 109000,
+      periodo_resumen: targetPeriod,
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+  ];
+
+  const baseParsedFields = {
+    accountHolder: null,
+    statementPeriod: targetPeriod,
+    closingDate: null,
+    dueDate: null,
+    nextClosingDate: null,
+    nextDueDate: null,
+    declaredTotalArs: null,
+    declaredTotalUsd: null,
+  };
+
+  const unrelatedParsed = {
+    ...baseParsedFields,
+    format: "SANTANDER_VISA_EXCEL" as const,
+    formatLabel: "Santander Últimos consumos",
+    entries: [
+      {
+        fecha: "2026-11-20",
+        descripcion: "Cetrogar sa",
+        monto: 41668,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+      {
+        fecha: "2026-11-26",
+        descripcion: "Www.carrefour.com.ar",
+        monto: 108525,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+    ],
+  };
+
+  const noFalsePositives = reconcileParsedPdfEntries({
+    parsed: unrelatedParsed,
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    existingTransactions: existingTxs,
+    existingInstallments: existingInsts,
+    existingPlans,
+    rules: clean.keywordRules,
+    currentFxRate: 1480,
+  });
+
+  assert.equal(noFalsePositives[0].status, "NEW");
+  assert.equal(noFalsePositives[1].status, "NEW");
+
+  // 2. Idempotencia 100%: volver a subir exactamente el mismo resumen con montos cercanos, 1 pago, cuotas y USD
+  const fullParsed = {
+    ...baseParsedFields,
+    format: "SANTANDER_VISA_EXCEL" as const,
+    formatLabel: "Santander Últimos consumos",
+    entries: [
+      {
+        fecha: "2026-11-20",
+        descripcion: "Cetrogar sa",
+        monto: 41668,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+      {
+        fecha: "2026-11-25",
+        descripcion: "Lorien bakehouse",
+        monto: 41000,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+      {
+        fecha: "2026-10-27",
+        descripcion: "JBL",
+        monto: 109000,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+        cuotaActual: 2,
+        cantidadCuotas: 3,
+      },
+      {
+        fecha: "2026-11-26",
+        descripcion: "Www.carrefour.com.ar",
+        monto: 108525,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+      {
+        fecha: "2026-11-19",
+        descripcion: "OPENAI *CHATGPT SUBSCR",
+        monto: 20,
+        moneda: "USD" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+    ],
+  };
+
+  const storedTxs = [
+    ...existingTxs,
+    {
+      ...existingTxs[0],
+      id: "tx-cetrogar",
+      descripcion: "Cetrogar sa",
+      monto: 41668,
+      fecha: "2026-11-20",
+    },
+    {
+      ...existingTxs[0],
+      id: "tx-carrefour",
+      descripcion: "Www.carrefour.com.ar",
+      monto: 108525,
+      fecha: "2026-11-26",
+    },
+    {
+      ...existingTxs[0],
+      id: "tx-openai",
+      descripcion: "OPENAI *CHATGPT SUBSCR",
+      monto: 20,
+      moneda: "USD" as const,
+      fecha: "2026-11-19",
+    },
+  ];
+
+  const reimported = reconcileParsedPdfEntries({
+    parsed: fullParsed,
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    existingTransactions: storedTxs,
+    existingInstallments: existingInsts,
+    existingPlans,
+    rules: clean.keywordRules,
+    currentFxRate: 1480,
+  });
+
+  assert.equal(reimported.length, 5);
+  assert.ok(reimported.every((line) => line.status === "MATCHED"));
+  assert.equal(reimported[0].matchedTransactionId, "tx-cetrogar");
+  assert.equal(reimported[1].matchedTransactionId, "tx-lorien");
+  assert.equal(reimported[2].matchedTransactionId, "inst-jbl-2");
+  assert.equal(reimported[3].matchedTransactionId, "tx-carrefour");
+  assert.equal(reimported[4].matchedTransactionId, "tx-openai");
+});
+
+test("Cuota proyectada desde mes previo (10/12 -> 11/12) matchea en el período actual y en período adyacente ±1 mes", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+
+  const plan = {
+    id: "plan-super",
+    workspace_id: wsPersonal.id,
+    card_id: "card-visa",
+    paid_by_user_id: "u1",
+    descripcion: "Supermercado Online",
+    monto_total: 1200000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 12,
+    fecha_compra: "2026-01-12",
+    es_necesario: false,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+
+  // Cargado en octubre (cuota 10/12), genera automáticamente 10/12 (oct), 11/12 (nov) y 12/12 (dic)
+  const insts = generateInstallments(plan, "2026-01");
+
+  const nextMonthParsed = {
+    accountHolder: null,
+    statementPeriod: "2026-12",
+    closingDate: "2026-11-26",
+    dueDate: "2026-12-04",
+    nextClosingDate: null,
+    nextDueDate: null,
+    declaredTotalArs: null,
+    declaredTotalUsd: null,
+    format: "SANTANDER_VISA_EXCEL" as const,
+    formatLabel: "Santander Últimos consumos",
+    entries: [
+      {
+        fecha: "2026-01-12",
+        descripcion: "Supermercado Online",
+        monto: 100000,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+        cuotaActual: 11,
+        cantidadCuotas: 12,
+      },
+      {
+        fecha: "2026-11-05",
+        descripcion: "Compra Nueva Cuotas",
+        monto: 50000,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+        cuotaActual: 1,
+        cantidadCuotas: 3,
+      },
+    ],
+  };
+
+  // 1. Conciliado en noviembre (2026-11): matchea exacto contra cuota 11/12 proyectada en nov
+  const recNov = reconcileParsedPdfEntries({
+    parsed: nextMonthParsed,
+    workspaceId: wsPersonal.id,
+    targetPeriod: "2026-11",
+    existingTransactions: [],
+    existingInstallments: insts,
+    existingPlans: [plan],
+    rules: clean.keywordRules,
+    currentFxRate: 1480,
+  });
+  assert.equal(recNov[0].status, "MATCHED");
+  assert.equal(recNov[0].matchedTransactionId, "plan-super-cuota-11");
+  assert.equal(recNov[1].status, "NEW");
+
+  // 2. Conciliado incluso en diciembre (2026-12, por fecha de vencimiento): la red ±1 mes detecta 11/12 sin duplicar
+  const recDec = reconcileParsedPdfEntries({
+    parsed: nextMonthParsed,
+    workspaceId: wsPersonal.id,
+    targetPeriod: "2026-12",
+    existingTransactions: [],
+    existingInstallments: insts,
+    existingPlans: [plan],
+    rules: clean.keywordRules,
+    currentFxRate: 1480,
+  });
+  assert.equal(recDec[0].status, "MATCHED");
+  assert.equal(recDec[0].matchedTransactionId, "plan-super-cuota-11");
+  assert.match(recDec[0].matchedDescripcion ?? "", /ya en Nov 26/i);
+  assert.equal(recDec[1].status, "NEW");
+});

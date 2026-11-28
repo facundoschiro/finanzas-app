@@ -170,13 +170,16 @@ export function calculateUnifiedBudget(params: {
     const val = convertForDisplay(inst.monto_cuota, plan.moneda, rate);
     const valUsd = toUsd(inst.monto_cuota, plan.moneda, rate);
 
+    const planEsFijo = Boolean(plan.es_fijo);
     egresosTotales += val;
     if (plan.es_necesario) {
       necesariosGastado += val;
-      matrix2x2.variableNecesario += val;
+      if (planEsFijo) matrix2x2.fijoNecesario += val;
+      else matrix2x2.variableNecesario += val;
     } else {
       evitablesGastado += val;
-      matrix2x2.variableEvitable += val;
+      if (planEsFijo) matrix2x2.fijoEvitable += val;
+      else matrix2x2.variableEvitable += val;
     }
 
     const cardName = cardMap.get(plan.card_id)?.nombre ?? "Tarjeta";
@@ -188,7 +191,7 @@ export function calculateUnifiedBudget(params: {
       moneda: plan.moneda,
       montoEnMonedaBase: val,
       montoEnUsd: valUsd,
-      es_fijo: false,
+      es_fijo: planEsFijo,
       es_necesario: plan.es_necesario,
       category_id: plan.category_id,
       fecha: plan.fecha_compra,
