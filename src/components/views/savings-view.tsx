@@ -450,9 +450,9 @@ export function SavingsView() {
   return (
     <div className="space-y-6">
       {/* CABECERA + RESUMEN PATRIMONIAL */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Card className="border-[#1f2735]/20 bg-[#111318] text-white dark:border-[#2a3446] dark:bg-[#171d29]">
-          <CardContent className="flex h-full flex-col justify-between p-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3">
+        <Card className="col-span-2 border-[#1f2735]/20 bg-[#111318] text-white md:col-span-1 dark:border-[#2a3446] dark:bg-[#171d29]">
+          <CardContent className="flex h-full flex-col justify-between p-4 sm:p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-300">
@@ -488,43 +488,43 @@ export function SavingsView() {
         </Card>
 
         <Card>
-          <CardContent className="flex h-full flex-col justify-between p-5">
+          <CardContent className="flex h-full flex-col justify-between p-3.5 sm:p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
+                <span className="text-[11px] font-medium text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                   Asignado en cajitas
                 </span>
-                <PiggyBank className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <PiggyBank className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
               </div>
-              <p className="font-mono-num mt-2 text-2xl font-bold text-[#111318] dark:text-[#f3f4f6]">
+              <p className="font-mono-num mt-1.5 text-lg font-bold text-[#111318] sm:mt-2 sm:text-2xl dark:text-[#f3f4f6]">
                 {heroAssigned.primary}
               </p>
-              <p className="font-mono-num mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+              <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                 {heroAssigned.secondary}
               </p>
             </div>
-            <div className="mt-3 flex items-center justify-between border-t border-[#e2dfd6] pt-2.5 text-[11px] text-[#747b88] dark:border-[#1f2735] dark:text-[#9ca3af]">
-              <span>{activeGoals.length} objetivos activos</span>
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 border-t border-[#e2dfd6] pt-2 text-[10px] text-[#747b88] sm:mt-3 sm:pt-2.5 sm:text-[11px] dark:border-[#1f2735] dark:text-[#9ca3af]">
+              <span>{activeGoals.length} objetivos</span>
               <span className="font-mono-num font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                Ritmo prom: {monthlyAvgDisplay}/mes
+                {monthlyAvgDisplay}/mes
               </span>
             </div>
           </CardContent>
         </Card>
 
         <Card className="border-emerald-200 bg-emerald-50/50 dark:border-emerald-800/70 dark:bg-emerald-950/25">
-          <CardContent className="flex h-full flex-col justify-between p-5">
+          <CardContent className="flex h-full flex-col justify-between p-3.5 sm:p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-300">
+                <span className="text-[11px] font-semibold text-emerald-900 sm:text-xs dark:text-emerald-300">
                   Libre sin asignar
                 </span>
-                <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <Sparkles className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               </div>
-              <p className="font-mono-num mt-2 text-2xl font-bold text-emerald-950 dark:text-emerald-100">
+              <p className="font-mono-num mt-1.5 text-lg font-bold text-emerald-950 sm:mt-2 sm:text-2xl dark:text-emerald-100">
                 {heroUnassigned.primary}
               </p>
-              <p className="font-mono-num mt-0.5 text-xs text-emerald-700 dark:text-emerald-400">
+              <p className="font-mono-num mt-0.5 text-[11px] text-emerald-700 sm:text-xs dark:text-emerald-400">
                 {heroUnassigned.secondary}
               </p>
             </div>

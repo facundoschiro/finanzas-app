@@ -289,7 +289,7 @@ export function KpiAndChartsSection() {
       <Card className="overflow-hidden">
         <div className="grid grid-cols-1 divide-y divide-[#e2dfd6] lg:grid-cols-12 lg:divide-x lg:divide-y-0 dark:divide-[#1f2735]">
           {/* ZONA IZQUIERDA (FOCAL) */}
-          <div className="flex flex-col justify-between p-5 sm:p-6 lg:col-span-7">
+          <div className="flex flex-col justify-between p-4 sm:p-6 lg:col-span-7">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
@@ -348,12 +348,12 @@ export function KpiAndChartsSection() {
                           </strong>{" "}
                           pendiente de confirmar).
                         </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
                           <button
                             type="button"
                             disabled={confirmingSavings}
                             onClick={handleConfirmPendingSavings}
-                            className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
+                            className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:py-1 dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
                           >
                             {confirmingSavings
                               ? "Confirmando..."
@@ -511,16 +511,16 @@ export function KpiAndChartsSection() {
 
           {/* ZONA DERECHA: Libro Mayor de 3 filas */}
           <div className="flex flex-col justify-center divide-y divide-[#e2dfd6] bg-[#faf9f6] lg:col-span-5 dark:divide-[#1f2735] dark:bg-[#0d1118]">
-            <div className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6">
-              <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-400">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-400">
                   <ArrowUpRight className="h-4 w-4" />
                 </span>
-                <div>
-                  <p className="text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#111318] sm:text-sm dark:text-[#f3f4f6]">
                     Ingresos del período
                   </p>
-                  <p className="font-mono-num text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  <p className="font-mono-num text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                     ≈{" "}
                     {formatMoney(
                       convertAmount(
@@ -534,21 +534,21 @@ export function KpiAndChartsSection() {
                   </p>
                 </div>
               </div>
-              <p className="font-mono-num text-lg font-bold text-[#111318] dark:text-[#f3f4f6]">
+              <p className="font-mono-num shrink-0 text-base font-bold text-[#111318] sm:text-lg dark:text-[#f3f4f6]">
                 {formatMoney(budgetSummary.ingresosTotales, cur)}
               </p>
             </div>
 
-            <div className="flex items-center justify-between gap-4 px-5 py-4 sm:px-6">
-              <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-400">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/60 dark:text-rose-400">
                   <ArrowDownRight className="h-4 w-4" />
                 </span>
-                <div>
-                  <p className="text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#111318] sm:text-sm dark:text-[#f3f4f6]">
                     Egresos del período
                   </p>
-                  <p className="font-mono-num text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  <p className="font-mono-num text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                     ≈{" "}
                     {formatMoney(
                       convertAmount(
@@ -563,7 +563,7 @@ export function KpiAndChartsSection() {
                   </p>
                 </div>
               </div>
-              <p className="font-mono-num text-lg font-bold text-[#111318] dark:text-[#f3f4f6]">
+              <p className="font-mono-num shrink-0 text-base font-bold text-[#111318] sm:text-lg dark:text-[#f3f4f6]">
                 {formatMoney(budgetSummary.egresosTotales, cur)}
               </p>
             </div>
@@ -571,17 +571,17 @@ export function KpiAndChartsSection() {
             <button
               type="button"
               onClick={() => setActiveNavTab("savings")}
-              className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-[#f5f4f0] sm:px-6 dark:hover:bg-[#171d29]"
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[#f5f4f0] sm:gap-4 sm:px-6 sm:py-4 dark:hover:bg-[#171d29]"
             >
-              <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-400">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/60 dark:text-indigo-400">
                   <PiggyBank className="h-4 w-4" />
                 </span>
-                <div>
-                  <p className="text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#111318] sm:text-sm dark:text-[#f3f4f6]">
                     Ahorro ejecutado
                   </p>
-                  <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  <p className="text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                     Tasa real:{" "}
                     <span
                       className={`font-mono-num font-semibold ${
@@ -602,7 +602,7 @@ export function KpiAndChartsSection() {
                   )}
                 </div>
               </div>
-              <p className="font-mono-num text-lg font-bold text-emerald-700 dark:text-emerald-400">
+              <p className="font-mono-num shrink-0 text-base font-bold text-emerald-700 sm:text-lg dark:text-emerald-400">
                 {formatMoney(budgetSummary.ahorroEjecutado, cur)}
               </p>
             </button>
@@ -919,35 +919,35 @@ export function KpiAndChartsSection() {
               <span>Prioridad: Evitable (recortable)</span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
               {matrixQuadrants.map((q) => (
                 <button
                   key={q.id}
                   type="button"
                   onClick={() => setInspectedQuadrant(q.id)}
-                  className={`group flex cursor-pointer flex-col justify-between rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3.5 text-left transition hover:border-[#111318]/40 hover:bg-white dark:border-[#1f2735] dark:bg-[#171d29] dark:hover:border-slate-500 dark:hover:bg-[#1b2230] ${q.accentBorder}`}
+                  className={`group flex cursor-pointer flex-col justify-between rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-left transition hover:border-[#111318]/40 hover:bg-white sm:p-3.5 dark:border-[#1f2735] dark:bg-[#171d29] dark:hover:border-slate-500 dark:hover:bg-[#1b2230] ${q.accentBorder}`}
                 >
                   <div className="w-full">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-xs font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                        <span className={`h-2.5 w-2.5 rounded-full ${q.dotClass}`} />
-                        {q.title}
+                    <div className="flex items-start justify-between gap-1 sm:items-center sm:gap-2">
+                      <span className="flex min-w-0 items-start gap-1.5 text-[11px] font-semibold leading-tight tracking-tight text-[#111318] sm:items-center sm:gap-2 sm:text-xs sm:tracking-normal dark:text-[#f3f4f6]">
+                        <span className={`mt-1 h-2 w-2 shrink-0 rounded-full sm:mt-0 sm:h-2.5 sm:w-2.5 ${q.dotClass}`} />
+                        <span>{q.title}</span>
                       </span>
-                      <span className="font-mono-num text-xs font-semibold text-[#747b88] dark:text-[#9ca3af]">
+                      <span className="font-mono-num shrink-0 text-[11px] font-semibold text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                         {q.pct}%
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                    <p className="mt-1 hidden text-[11px] text-[#747b88] sm:block dark:text-[#9ca3af]">
                       {q.subtitle}
                     </p>
                   </div>
 
-                  <div className="mt-3 w-full space-y-2">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="font-mono-num text-lg font-bold text-[#111318] dark:text-[#f3f4f6]">
+                  <div className="mt-2.5 w-full space-y-1.5 sm:mt-3 sm:space-y-2">
+                    <div className="flex items-baseline justify-between gap-1.5 sm:gap-2">
+                      <p className="font-mono-num text-sm font-bold text-[#111318] sm:text-lg dark:text-[#f3f4f6]">
                         {formatMoney(q.value, cur)}
                       </p>
-                      <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#747b88] opacity-80 transition group-hover:text-[#111318] group-hover:opacity-100 dark:text-[#9ca3af] dark:group-hover:text-[#f3f4f6]">
+                      <span className="hidden items-center gap-0.5 text-[11px] font-medium text-[#747b88] opacity-80 transition group-hover:text-[#111318] group-hover:opacity-100 sm:inline-flex dark:text-[#9ca3af] dark:group-hover:text-[#f3f4f6]">
                         Inspeccionar <ArrowRight className="h-3 w-3" />
                       </span>
                     </div>

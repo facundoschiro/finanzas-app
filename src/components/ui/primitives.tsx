@@ -165,13 +165,14 @@ export function Modal({
     >
       <div
         className={cn(
-          "max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-[#e2dfd6] bg-white p-5 shadow-2xl sm:rounded-2xl sm:p-6 dark:border-[#1f2735] dark:bg-[#11161f]",
+          "max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-[#e2dfd6] bg-white px-4 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6 dark:border-[#1f2735] dark:bg-[#11161f]",
           maxWidthClass
         )}
         role="dialog"
         aria-modal="true"
         aria-label={title}
       >
+        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-[#dcd8ce] sm:hidden dark:bg-[#2a3446]" />
         <div className="mb-4 flex items-start justify-between gap-4 border-b border-[#e2dfd6] pb-3 dark:border-[#1f2735]">
           <div>
             <h3 className="text-lg font-bold tracking-tight text-[#111318] dark:text-[#f3f4f6]">

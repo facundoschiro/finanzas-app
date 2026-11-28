@@ -7,6 +7,8 @@ import {
   BarChart3,
   Bot,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   Home,
   LayoutDashboard,
@@ -36,7 +38,7 @@ import { SettingsView } from "@/components/views/settings-view";
 import { TelegramAiView } from "@/components/views/telegram-ai-view";
 import { TransactionsView } from "@/components/views/transactions-view";
 import { useFinance, type NavTab } from "@/context/finance-context";
-import { formatMoney } from "@/lib/utils";
+import { addMonthsToPeriod, formatMoney, formatPeriodLabel } from "@/lib/utils";
 
 export function AppShell() {
   const {
@@ -85,9 +87,11 @@ export function AppShell() {
     { id: "settings", label: "Ajustes", icon: Settings },
   ];
 
-  const primaryMobileNav = navItems.slice(0, 4);
   const secondaryMobileNav = navItems.slice(4);
-  const isMoreTabActive = secondaryMobileNav.some((item) => item.id === tab);
+  const mobileBarLeft = [navItems[0], navItems[1]]; // Inicio, Movimientos
+  const mobileBarRight = [navItems[3]]; // Tarjetas
+  const isMoreTabActive =
+    tab === "savings" || secondaryMobileNav.some((item) => item.id === tab);
   const hasSharedWorkspace = state.workspaces.some((w) => w.tipo === "SHARED");
 
   const partnerNames = state.members
@@ -97,7 +101,7 @@ export function AppShell() {
     .join(" & ");
 
   return (
-    <div className="min-h-screen bg-[#f5f4f0] pb-20 text-[#111318] lg:flex lg:pb-0 dark:bg-[#0a0d12] dark:text-[#f3f4f6]">
+    <div className="min-h-screen bg-[#f5f4f0] pb-[calc(5.25rem+env(safe-area-inset-bottom))] text-[#111318] lg:flex lg:pb-0 dark:bg-[#0a0d12] dark:text-[#f3f4f6]">
       {/* SIDEBAR DESKTOP */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#e2dfd6] lg:bg-white dark:lg:border-[#1f2735] dark:lg:bg-[#11161f]">
         <div className="border-b border-[#e2dfd6] px-5 py-4 dark:border-[#1f2735]">
@@ -194,8 +198,9 @@ export function AppShell() {
       {/* CONTENIDO PRINCIPAL */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* HEADER CON SELECTOR DE WORKSPACE Y ACCIONES */}
-        <header className="sticky top-0 z-30 border-b border-[#e2dfd6] bg-[#f5f4f0]/90 px-4 py-3 backdrop-blur-md lg:px-6 dark:border-[#1f2735] dark:bg-[#0a0d12]/90">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <header className="sticky top-0 z-30 border-b border-[#e2dfd6] bg-[#f5f4f0]/95 px-3.5 py-2.5 backdrop-blur-md lg:px-6 lg:py-3 dark:border-[#1f2735] dark:bg-[#0a0d12]/95">
+          {/* HEADER DESKTOP (INTACTO) */}
+          <div className="hidden lg:flex lg:flex-wrap lg:items-center lg:justify-between lg:gap-2.5">
             {/* Selector de Workspace + período + moneda */}
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex rounded-xl border border-[#e2dfd6] bg-[#eceae3]/75 p-0.5 dark:border-[#1f2735] dark:bg-[#11161f]">
@@ -293,57 +298,153 @@ export function AppShell() {
               </button>
             </div>
           </div>
+
+          {/* HEADER MOBILE COMPACTO (2 FILAS LIMPIAS) */}
+          <div className="flex flex-col gap-2 lg:hidden">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="inline-flex min-w-0 items-center rounded-xl border border-[#e2dfd6] bg-[#eceae3]/75 p-0.5 dark:border-[#1f2735] dark:bg-[#11161f]">
+                {state.workspaces.map((ws) => {
+                  const isActive = ws.id === activeWorkspace.id;
+                  const shortName = ws.tipo === "SHARED" ? "Fondo Común" : "Personal";
+                  return (
+                    <button
+                      key={ws.id}
+                      type="button"
+                      onClick={() => setActiveWorkspaceId(ws.id)}
+                      className={`flex min-w-0 items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                        isActive
+                          ? "border border-[#e2dfd6] bg-white text-[#111318] shadow-2xs dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                          : "text-[#49505b] dark:text-[#9ca3af]"
+                      }`}
+                    >
+                      {ws.tipo === "SHARED" ? (
+                        <Home
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isActive ? "text-indigo-600 dark:text-indigo-400" : ""
+                          }`}
+                        />
+                      ) : (
+                        <User
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isActive ? "text-emerald-600 dark:text-emerald-400" : ""
+                          }`}
+                        />
+                      )}
+                      <span className="truncate">{shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex shrink-0 rounded-xl border border-[#e2dfd6] bg-white p-0.5 text-[11px] font-semibold dark:border-[#1f2735] dark:bg-[#11161f]">
+                {(["ARS", "USD"] as const).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setDisplayCurrency(c)}
+                    className={`rounded-lg px-2 py-1 transition ${
+                      displayCurrency === c
+                        ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                        : "text-[#747b88] dark:text-[#9ca3af]"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro"}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db]"
+              >
+                {theme === "dark" ? (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                ) : (
+                  <Moon className="h-4 w-4 text-indigo-600" />
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex shrink-0 items-center rounded-xl border border-[#e2dfd6] bg-white dark:border-[#1f2735] dark:bg-[#11161f]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPeriod(addMonthsToPeriod(selectedPeriod, -1))}
+                  aria-label="Mes anterior"
+                  className="px-2 py-1.5 text-[#49505b] active:bg-[#f5f4f0] dark:text-[#9ca3af] dark:active:bg-[#171d29]"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <div className="relative px-1.5 py-1">
+                  <span className="font-mono-num block text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    {formatPeriodLabel(selectedPeriod)}
+                  </span>
+                  <input
+                    type="month"
+                    aria-label="Elegir período mensual"
+                    value={selectedPeriod}
+                    onChange={(e) => {
+                      if (e.target.value) setSelectedPeriod(e.target.value);
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPeriod(addMonthsToPeriod(selectedPeriod, 1))}
+                  aria-label="Mes siguiente"
+                  className="px-2 py-1.5 text-[#49505b] active:bg-[#f5f4f0] dark:text-[#9ca3af] dark:active:bg-[#171d29]"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setArqueoModalOpen(true)}
+                  className="inline-flex min-w-0 items-center gap-1 rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#111318] active:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#f3f4f6]"
+                  title="Arqueo de billetera en efectivo"
+                >
+                  <Banknote className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-mono-num truncate">
+                    {formatMoney(cashWallet.saldoTeoricoArs, "ARS")}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => refreshLiveRates(true)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#111318] active:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#f3f4f6]"
+                  title="Actualizar cotización"
+                >
+                  <span className="text-[#747b88] dark:text-[#9ca3af]">
+                    {activeWorkspace.tipo_dolar_referencia}
+                  </span>
+                  <span className="font-mono-num font-bold">
+                    ${latestRatesMap[activeWorkspace.tipo_dolar_referencia].toLocaleString("es-AR")}
+                  </span>
+                  <RefreshCw
+                    className={`h-3 w-3 text-emerald-600 dark:text-emerald-400 ${
+                      ratesLoading ? "animate-spin" : ""
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          </div>
         </header>
-
-        {/* TIRA COMPACTA MOBILE: EFECTIVO + DÓLAR */}
-        <div className="grid grid-cols-2 gap-2 px-4 pt-3 lg:hidden">
-          <button
-            type="button"
-            onClick={() => setArqueoModalOpen(true)}
-            className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-left transition hover:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f]"
-          >
-            <div className="min-w-0">
-              <span className="block text-[10px] font-medium text-[#747b88] dark:text-[#9ca3af]">
-                Efectivo en billetera
-              </span>
-              <span className="font-mono-num block truncate text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
-                {formatMoney(cashWallet.saldoTeoricoArs, "ARS")}
-              </span>
-            </div>
-            <Banknote className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => refreshLiveRates(true)}
-            className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-left transition hover:bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#11161f]"
-            title="Tocar para actualizar cotización"
-          >
-            <div className="min-w-0">
-              <span className="block text-[10px] font-medium text-[#747b88] dark:text-[#9ca3af]">
-                Dólar {activeWorkspace.tipo_dolar_referencia} (Blue $
-                {latestRatesMap.BLUE.toLocaleString("es-AR")})
-              </span>
-              <span className="font-mono-num block truncate text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
-                ${latestRatesMap[activeWorkspace.tipo_dolar_referencia].toLocaleString("es-AR")}
-              </span>
-            </div>
-            <RefreshCw
-              className={`h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400 ${
-                ratesLoading ? "animate-spin" : ""
-              }`}
-            />
-          </button>
-        </div>
 
         {/* TOAST DE CONFIRMACIÓN */}
         {lastSuccessToast && (
-          <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-950 lg:mx-6 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-200">
-            <span className="flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              {lastSuccessToast.message}
-            </span>
-            <div className="flex items-center gap-2">
+          <div className="mx-3.5 mt-3 flex items-start justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-950 lg:mx-6 lg:items-center lg:px-4 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-200">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
+              <span className="flex min-w-0 items-start gap-2 sm:items-center">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 sm:mt-0 dark:text-emerald-400" />
+                <span>{lastSuccessToast.message}</span>
+              </span>
               {lastSuccessToast.actionLabel && (
                 <button
                   type="button"
@@ -360,20 +461,20 @@ export function AppShell() {
                     }
                     clearSuccessToast();
                   }}
-                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#0a0d12]"
+                  className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#0a0d12]"
                 >
                   {lastSuccessToast.actionLabel}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={clearSuccessToast}
-                className="rounded-lg p-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
-                aria-label="Cerrar aviso"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
             </div>
+            <button
+              type="button"
+              onClick={clearSuccessToast}
+              className="shrink-0 rounded-lg p-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
+              aria-label="Cerrar aviso"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
@@ -392,7 +493,7 @@ export function AppShell() {
         )}
 
         {/* VIEW ROUTER */}
-        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 lg:p-6">
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 p-3.5 lg:space-y-6 lg:p-6">
           {tab === "dashboard" && (
             <>
               <KpiAndChartsSection />
@@ -415,9 +516,10 @@ export function AppShell() {
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full space-y-2 rounded-t-2xl border-t border-[#e2dfd6] bg-white p-4 pb-6 dark:border-[#1f2735] dark:bg-[#11161f]"
+            className="w-full space-y-2 rounded-t-2xl border-t border-[#e2dfd6] bg-white px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] dark:border-[#1f2735] dark:bg-[#11161f]"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-[#dcd8ce] dark:bg-[#2a3446]" />
             <div className="mb-1 flex items-center justify-between">
               <span className="text-xs font-bold text-[#747b88] dark:text-[#9ca3af]">
                 Más herramientas
@@ -430,7 +532,7 @@ export function AppShell() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {secondaryMobileNav.map((item) => {
+            {[navItems[2], ...secondaryMobileNav].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
               return (
@@ -448,28 +550,93 @@ export function AppShell() {
                   }`}
                 >
                   <Icon className="h-4 w-4" />
-                  {item.label === "Análisis" ? "Análisis y Gráficos" : item.label}
+                  {item.label === "Análisis"
+                    ? "Análisis y Gráficos"
+                    : item.label === "Ahorros"
+                      ? "Ahorros y Metas"
+                      : item.label}
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setArqueoModalOpen(true);
-              }}
-              className="flex w-full items-center gap-3 rounded-xl bg-emerald-50 px-3.5 py-3 text-sm font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
-            >
-              <Banknote className="h-4 w-4" />
-              Arqueo de Efectivo
-            </button>
+            <div className="space-y-2 border-t border-[#e2dfd6] pt-2 dark:border-[#1f2735]">
+              {hasSharedWorkspace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setAporteModalOpen(true);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl bg-indigo-50 px-3.5 py-3 text-sm font-semibold text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-200"
+                >
+                  <ArrowRightLeft className="h-4 w-4" />
+                  Aportar al Fondo Común
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setArqueoModalOpen(true);
+                }}
+                className="flex w-full items-center gap-3 rounded-xl bg-emerald-50 px-3.5 py-3 text-sm font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                <Banknote className="h-4 w-4" />
+                Arqueo de Efectivo
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* BOTTOM NAVIGATION MOBILE (5 ÍTEMS LIMPIOS) */}
-      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-5 border-t border-[#e2dfd6] bg-white/95 py-1.5 backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
-        {primaryMobileNav.map((item) => {
+      {/* BOTTOM NAVIGATION MOBILE (BOTÓN CENTRAL + ELEVADO) */}
+      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-5 items-end border-t border-[#e2dfd6] bg-white/95 px-1 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
+        {mobileBarLeft.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTab(item.id);
+                setMobileMoreOpen(false);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[10px] font-semibold tracking-tight ${
+                active
+                  ? "text-[#111318] dark:text-[#f3f4f6]"
+                  : "text-[#747b88] dark:text-[#6b7280]"
+              }`}
+            >
+              <Icon
+                className={`h-4 w-4 ${
+                  active ? "text-emerald-600 dark:text-emerald-400" : ""
+                }`}
+              />
+              <span className="max-w-full truncate">
+                {item.label === "Movimientos" ? "Movim." : item.label}
+              </span>
+            </button>
+          );
+        })}
+
+        <div className="flex flex-col items-center justify-end pb-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              openQuickTxModal();
+            }}
+            aria-label="Registrar nuevo movimiento"
+            className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-[#111318] text-white shadow-lg ring-4 ring-[#f5f4f0] transition active:scale-95 dark:bg-emerald-500 dark:text-[#0a0d12] dark:ring-[#0a0d12]"
+          >
+            <Plus className="h-6 w-6" />
+          </button>
+          <span className="mt-0.5 text-[10px] font-semibold text-[#111318] dark:text-[#f3f4f6]">
+            Nuevo
+          </span>
+        </div>
+
+        {mobileBarRight.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
           return (
@@ -495,6 +662,7 @@ export function AppShell() {
             </button>
           );
         })}
+
         <button
           type="button"
           onClick={() => setMobileMoreOpen(!mobileMoreOpen)}

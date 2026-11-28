@@ -924,19 +924,21 @@ export function StatementReconcilerModal() {
 export function ReconcileLaunchButton({
   source = "CREDIT_CARD",
   label = "Conciliar / Subir PDF o Excel",
+  className = "",
 }: {
   source?: "CREDIT_CARD" | "MERCADO_PAGO";
   label?: string;
+  className?: string;
 }) {
   const { openReconcileModal } = useFinance();
   return (
     <button
       type="button"
       onClick={() => openReconcileModal(source)}
-      className="flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
+      className={`flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200 ${className}`}
     >
-      <FileSpreadsheet className="h-3.5 w-3.5" />
-      {label}
+      <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">{label}</span>
     </button>
   );
 }

@@ -585,42 +585,63 @@ export function CardsView() {
                     {items.map(({ inst, plan }) => (
                       <div
                         key={inst.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]"
+                        className="flex flex-col gap-1.5 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-2 dark:border-[#2a3446] dark:bg-[#11161f]"
                       >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                            {plan.descripcion}
-                          </span>
-                          <span className="font-mono-num text-[#747b88] dark:text-[#9ca3af]">
-                            ({inst.numero_cuota}/{plan.cantidad_cuotas})
-                          </span>
-                          <ExpenseClassificationPill
-                            compact
-                            esFijo={Boolean(plan.es_fijo)}
-                            esNecesario={plan.es_necesario}
-                            onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
-                            onToggleNecesario={() =>
-                              toggleInstallmentPlanNecesario(plan.id)
-                            }
-                          />
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                        <div className="flex items-start justify-between gap-2 sm:items-center">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+                            <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                              {plan.descripcion}
+                            </span>
+                            <span className="font-mono-num text-[#747b88] dark:text-[#9ca3af]">
+                              ({inst.numero_cuota}/{plan.cantidad_cuotas})
+                            </span>
+                            <div className="hidden sm:inline-flex">
+                              <ExpenseClassificationPill
+                                compact
+                                esFijo={Boolean(plan.es_fijo)}
+                                esNecesario={plan.es_necesario}
+                                onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
+                                onToggleNecesario={() =>
+                                  toggleInstallmentPlanNecesario(plan.id)
+                                }
+                              />
+                            </div>
+                          </div>
+                          <span className="font-mono-num shrink-0 font-bold text-[#111318] sm:hidden dark:text-[#f3f4f6]">
                             {formatMoney(inst.monto_cuota, plan.moneda)}
                           </span>
-                          <Badge
-                            variant={inst.estado === "PAGADA" ? "success" : "warning"}
-                          >
-                            {inst.estado}
-                          </Badge>
-                          <button
-                            type="button"
-                            onClick={() => deleteInstallmentPlan(plan.id)}
-                            className="rounded-lg p-1 text-[#747b88] transition hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                            title="Eliminar compra/plan de tarjeta"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 sm:justify-end">
+                          <div className="sm:hidden">
+                            <ExpenseClassificationPill
+                              compact
+                              esFijo={Boolean(plan.es_fijo)}
+                              esNecesario={plan.es_necesario}
+                              onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
+                              onToggleNecesario={() =>
+                                toggleInstallmentPlanNecesario(plan.id)
+                              }
+                            />
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num hidden font-bold text-[#111318] sm:inline dark:text-[#f3f4f6]">
+                              {formatMoney(inst.monto_cuota, plan.moneda)}
+                            </span>
+                            <Badge
+                              variant={inst.estado === "PAGADA" ? "success" : "warning"}
+                            >
+                              {inst.estado}
+                            </Badge>
+                            <button
+                              type="button"
+                              onClick={() => deleteInstallmentPlan(plan.id)}
+                              className="rounded-lg p-1 text-[#747b88] transition hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                              title="Eliminar compra/plan de tarjeta"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}

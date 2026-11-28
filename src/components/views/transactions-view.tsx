@@ -8,10 +8,12 @@ import {
   CheckCircle2,
   Download,
   Filter,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
   Repeat,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -222,10 +224,18 @@ export function TransactionsView() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [includeCardItemsOnClear, setIncludeCardItemsOnClear] = useState(false);
   const [clearingMonth, setClearingMonth] = useState(false);
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  const activeFilterCount =
+    (tipoFilter !== "ALL" ? 1 : 0) +
+    (quadrant !== "ALL" ? 1 : 0) +
+    (currencyFilter !== "ALL" ? 1 : 0);
 
   useEffect(() => {
     setShowClearConfirm(false);
     setIncludeCardItemsOnClear(false);
+    setMobileActionsOpen(false);
   }, [selectedPeriod, activeWorkspace.id]);
 
   const catMap = useMemo(
@@ -456,16 +466,18 @@ export function TransactionsView() {
       {/* LIBRO DIARIO DE MOVIMIENTOS */}
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-lg font-bold text-[#111318] dark:text-[#f3f4f6]">
+              <h2 className="text-base font-bold text-[#111318] sm:text-lg dark:text-[#f3f4f6]">
                 Movimientos del período ({filteredRows.length})
               </h2>
               <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Espacio: {activeWorkspace.nombre} / {selectedPeriod}
+                Espacio: {activeWorkspace.nombre} / {formatPeriodLabel(selectedPeriod)}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+
+            {/* ACCIONES DESKTOP (INTACTO) */}
+            <div className="hidden sm:flex sm:flex-wrap sm:items-center sm:gap-2">
               {wsTemplates.length > 0 && (
                 <button
                   type="button"
@@ -528,6 +540,83 @@ export function TransactionsView() {
                   <Trash2 className="h-3.5 w-3.5" />
                   Limpiar mes
                 </button>
+              )}
+            </div>
+
+            {/* ACCIONES MOBILE: IMPORTAR + MENÚ ⋯ */}
+            <div className="relative flex items-center gap-2 sm:hidden">
+              <ReconcileLaunchButton
+                source="MERCADO_PAGO"
+                label="Importar PDF / Excel"
+                className="flex-1"
+              />
+              <button
+                type="button"
+                onClick={() => setMobileActionsOpen((v) => !v)}
+                aria-label="Más acciones de movimientos"
+                aria-expanded={mobileActionsOpen}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
+                  mobileActionsOpen
+                    ? "border-[#111318] bg-[#111318] text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-[#0a0d12]"
+                    : "border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+
+              {mobileActionsOpen && (
+                <div className="absolute top-11 right-0 z-20 w-56 space-y-1 rounded-2xl border border-[#e2dfd6] bg-white p-1.5 shadow-xl dark:border-[#2a3446] dark:bg-[#11161f]">
+                  {wsTemplates.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRecurringManager((v) => !v);
+                        setMobileActionsOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#111318] hover:bg-[#f5f4f0] dark:text-[#f3f4f6] dark:hover:bg-[#171d29]"
+                    >
+                      <Repeat className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                      Recurrentes activos ({wsTemplates.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const csv = generateTransactionsCsv({
+                        transactions: state.transactions.filter(
+                          (t) => t.workspace_id === activeWorkspace.id
+                        ),
+                        installmentItems: budgetSummary.gastosDelMes,
+                        categories: state.categories,
+                        period: selectedPeriod,
+                      });
+                      downloadTextFile(
+                        `movimientos-${activeWorkspace.tipo.toLowerCase()}-${selectedPeriod}.csv`,
+                        csv,
+                        "text/csv"
+                      );
+                      setMobileActionsOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#111318] hover:bg-[#f5f4f0] dark:text-[#f3f4f6] dark:hover:bg-[#171d29]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Exportar CSV
+                  </button>
+                  {hasAnythingToClear && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncludeCardItemsOnClear(hasCardItemsToClear);
+                        setShowClearConfirm(true);
+                        setMobileActionsOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Limpiar mes...
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -720,67 +809,92 @@ export function TransactionsView() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="relative">
-              <Search className="absolute top-2.5 left-3 h-4 w-4 text-[#747b88] dark:text-[#6b7280]" />
-              <input
-                type="text"
-                placeholder="Buscar descripción..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full rounded-xl border border-[#e2dfd6] bg-white py-2 pr-3 pl-9 text-xs text-[#111318] focus:border-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6] dark:focus:border-emerald-400"
-              />
-            </div>
-
-            <select
-              value={tipoFilter}
-              onChange={(e) =>
-                setTipoFilter(e.target.value as "ALL" | TransactionType)
-              }
-              className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
-            >
-              <option value="ALL">Todos los tipos</option>
-              <option value="INGRESO">Solo Ingresos</option>
-              <option value="EGRESO">Solo Gastos (Egresos)</option>
-              <option value="AHORRO">Solo Ahorro / Inversión</option>
-            </select>
-
-            <div className="flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 dark:border-[#2a3446] dark:bg-[#171d29]">
-              <Filter className="h-3.5 w-3.5 text-[#747b88] dark:text-[#9ca3af]" />
-              <select
-                value={quadrant}
-                onChange={(e) => setQuadrant(e.target.value as QuadrantFilter)}
-                className="w-full bg-transparent py-2 text-xs font-semibold text-[#111318] focus:outline-none dark:text-[#f3f4f6]"
+          <div className="space-y-2 sm:grid sm:grid-cols-2 sm:gap-2.5 sm:space-y-0 lg:grid-cols-4">
+            <div className="flex items-center gap-2 sm:block">
+              <div className="relative flex-1">
+                <Search className="absolute top-2.5 left-3 h-4 w-4 text-[#747b88] dark:text-[#6b7280]" />
+                <input
+                  type="text"
+                  placeholder="Buscar descripción..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full rounded-xl border border-[#e2dfd6] bg-white py-2 pr-3 pl-9 text-xs text-[#111318] focus:border-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6] dark:focus:border-emerald-400"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen((v) => !v)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition sm:hidden ${
+                  mobileFiltersOpen || activeFilterCount > 0
+                    ? "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200"
+                    : "border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+                }`}
               >
-                <option value="ALL" className="dark:bg-[#11161f]">
-                  Todos los cuadrantes 2×2
-                </option>
-                <option value="FIJO_NECESARIO" className="dark:bg-[#11161f]">
-                  Fijo Necesario
-                </option>
-                <option value="VAR_NECESARIO" className="dark:bg-[#11161f]">
-                  Variable Necesario
-                </option>
-                <option value="FIJO_EVITABLE" className="dark:bg-[#11161f]">
-                  Fijo Evitable
-                </option>
-                <option value="VAR_EVITABLE" className="dark:bg-[#11161f]">
-                  Variable Evitable
-                </option>
-              </select>
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Filtros
+                {activeFilterCount > 0 && (
+                  <span className="font-mono-num rounded-full bg-indigo-600 px-1.5 py-0.2 text-[10px] text-white dark:bg-indigo-400 dark:text-[#0a0d12]">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
             </div>
 
-            <select
-              value={currencyFilter}
-              onChange={(e) =>
-                setCurrencyFilter(e.target.value as "ALL" | "ARS" | "USD")
-              }
-              className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+            <div
+              className={`${
+                mobileFiltersOpen ? "grid" : "hidden"
+              } grid-cols-2 gap-2 sm:contents`}
             >
-              <option value="ALL">Todas las monedas</option>
-              <option value="ARS">Pesos (ARS)</option>
-              <option value="USD">Dólares (USD)</option>
-            </select>
+              <select
+                value={tipoFilter}
+                onChange={(e) =>
+                  setTipoFilter(e.target.value as "ALL" | TransactionType)
+                }
+                className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+              >
+                <option value="ALL">Todos los tipos</option>
+                <option value="INGRESO">Solo Ingresos</option>
+                <option value="EGRESO">Solo Gastos (Egresos)</option>
+                <option value="AHORRO">Solo Ahorro / Inversión</option>
+              </select>
+
+              <select
+                value={currencyFilter}
+                onChange={(e) =>
+                  setCurrencyFilter(e.target.value as "ALL" | "ARS" | "USD")
+                }
+                className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] sm:order-4 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+              >
+                <option value="ALL">Todas las monedas</option>
+                <option value="ARS">Pesos (ARS)</option>
+                <option value="USD">Dólares (USD)</option>
+              </select>
+
+              <div className="col-span-2 flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 sm:col-span-1 sm:order-3 dark:border-[#2a3446] dark:bg-[#171d29]">
+                <Filter className="h-3.5 w-3.5 text-[#747b88] dark:text-[#9ca3af]" />
+                <select
+                  value={quadrant}
+                  onChange={(e) => setQuadrant(e.target.value as QuadrantFilter)}
+                  className="w-full bg-transparent py-2 text-xs font-semibold text-[#111318] focus:outline-none dark:text-[#f3f4f6]"
+                >
+                  <option value="ALL" className="dark:bg-[#11161f]">
+                    Todos los cuadrantes 2×2
+                  </option>
+                  <option value="FIJO_NECESARIO" className="dark:bg-[#11161f]">
+                    Fijo Necesario
+                  </option>
+                  <option value="VAR_NECESARIO" className="dark:bg-[#11161f]">
+                    Variable Necesario
+                  </option>
+                  <option value="FIJO_EVITABLE" className="dark:bg-[#11161f]">
+                    Fijo Evitable
+                  </option>
+                  <option value="VAR_EVITABLE" className="dark:bg-[#11161f]">
+                    Variable Evitable
+                  </option>
+                </select>
+              </div>
+            </div>
           </div>
 
           {filteredRows.length === 0 ? (
@@ -807,38 +921,79 @@ export function TransactionsView() {
                   return (
                     <div
                       key={row.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-white dark:hover:bg-[#171d29]/80"
+                      className="flex flex-col gap-1.5 px-3.5 py-3 transition hover:bg-white sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 dark:hover:bg-[#171d29]/80"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                            {plan.descripcion}
-                          </span>
-                          <Badge variant="indigo">
-                            {plan.cantidad_cuotas > 1
-                              ? `Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas}`
-                              : "Tarjeta 1 pago"}
-                          </Badge>
-                          <ExpenseClassificationPill
-                            esFijo={Boolean(plan.es_fijo)}
-                            esNecesario={plan.es_necesario}
-                            onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
-                            onToggleNecesario={() =>
-                              toggleInstallmentPlanNecesario(plan.id)
-                            }
-                          />
+                        <div className="flex items-start justify-between gap-2 sm:justify-start">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                            <span className="line-clamp-2 text-sm font-semibold leading-snug text-[#111318] sm:truncate dark:text-[#f3f4f6]">
+                              {plan.descripcion}
+                            </span>
+                            <div className="hidden sm:inline-flex sm:items-center sm:gap-2">
+                              <Badge variant="indigo">
+                                {plan.cantidad_cuotas > 1
+                                  ? `Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas}`
+                                  : "Tarjeta 1 pago"}
+                              </Badge>
+                              <ExpenseClassificationPill
+                                esFijo={Boolean(plan.es_fijo)}
+                                esNecesario={plan.es_necesario}
+                                onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
+                                onToggleNecesario={() =>
+                                  toggleInstallmentPlanNecesario(plan.id)
+                                }
+                              />
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right sm:hidden">
+                            <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                              -{dual.primary}
+                            </span>
+                            <span className="font-mono-num block text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                              {dual.secondary}
+                            </span>
+                          </div>
                         </div>
-                        <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+
+                        <p className="mt-0.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                           <span className="font-mono-num">{plan.fecha_compra}</span> ·{" "}
                           {cat?.nombre ?? "General"} · Tarjeta {cardName}
                           {activeWorkspace.tipo === "SHARED" && payer
                             ? ` · Pagó ${payer}`
                             : ""}
                           {" · "}
-                          {inst.estado === "PAGADA" ? "Pagada" : "Pendiente resumen"}
+                          {inst.estado === "PAGADA" ? "Pagada" : "Pendiente"}
                         </p>
+
+                        <div className="mt-1 flex items-center justify-between gap-2 sm:hidden">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="indigo">
+                              {plan.cantidad_cuotas > 1
+                                ? `Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas}`
+                                : "1 pago"}
+                            </Badge>
+                            <ExpenseClassificationPill
+                              compact
+                              esFijo={Boolean(plan.es_fijo)}
+                              esNecesario={plan.es_necesario}
+                              onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
+                              onToggleNecesario={() =>
+                                toggleInstallmentPlanNecesario(plan.id)
+                              }
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => deleteInstallmentPlan(plan.id)}
+                            className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            title="Eliminar compra/plan de tarjeta (todas sus cuotas)"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3">
+
+                      <div className="hidden items-center gap-3 sm:flex">
                         <div className="text-right">
                           <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
                             -{dual.primary}
@@ -870,20 +1025,51 @@ export function TransactionsView() {
                   return (
                     <div
                       key={row.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-white dark:hover:bg-[#171d29]/80"
+                      className="flex flex-col gap-1.5 px-3.5 py-3 transition hover:bg-white sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 dark:hover:bg-[#171d29]/80"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                            Impuestos y cargos resumen ({cardName})
-                          </span>
-                          <Badge variant="info">Fijo · Necesario</Badge>
+                        <div className="flex items-start justify-between gap-2 sm:justify-start">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                            <span className="line-clamp-2 text-sm font-semibold leading-snug text-[#111318] sm:truncate dark:text-[#f3f4f6]">
+                              Impuestos y cargos resumen ({cardName})
+                            </span>
+                            <div className="hidden sm:inline-flex">
+                              <Badge variant="info">Fijo · Necesario</Badge>
+                            </div>
+                          </div>
+                          <div className="shrink-0 text-right sm:hidden">
+                            <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                              -{dual.primary}
+                            </span>
+                            <span className="font-mono-num block text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                              {dual.secondary}
+                            </span>
+                          </div>
                         </div>
-                        <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+
+                        <p className="mt-0.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                           <span className="font-mono-num">{row.sortDate}</span> · Resumen tarjeta {cardName}
                         </p>
+
+                        <div className="mt-1 flex items-center justify-between gap-2 sm:hidden">
+                          <Badge variant="info">Fijo · Necesario</Badge>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              clearTransactionsBulk({
+                                transactionIds: [],
+                                overrideIds: [ov.id],
+                              })
+                            }
+                            className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            title="Eliminar ajuste de impuestos del resumen"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3">
+
+                      <div className="hidden items-center gap-3 sm:flex">
                         <div className="text-right">
                           <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
                             -{dual.primary}
@@ -921,50 +1107,76 @@ export function TransactionsView() {
                 const effPeriod = getEffectiveTransactionPeriod(tx);
                 const differsFromCalendar = effPeriod !== tx.fecha.slice(0, 7);
 
+                const renderTxBadges = (compactMobile: boolean) => (
+                  <>
+                    {tx.tipo === "EGRESO" ? (
+                      <ExpenseClassificationPill
+                        compact={compactMobile}
+                        esFijo={tx.es_fijo}
+                        esNecesario={tx.es_necesario}
+                        onToggleFijo={() => toggleTransactionFijo(tx.id)}
+                        onToggleNecesario={() => toggleTransactionNecesario(tx.id)}
+                      />
+                    ) : (
+                      <Badge
+                        variant={tx.tipo === "INGRESO" ? "success" : "indigo"}
+                      >
+                        {tx.tipo === "INGRESO" ? "Ingreso" : "Ahorro/Inv."}
+                      </Badge>
+                    )}
+                    {differsFromCalendar && (
+                      <Badge variant="default">
+                        <CalendarClock className="h-3 w-3" /> Imputa {formatPeriodLabel(effPeriod)}
+                      </Badge>
+                    )}
+                    {tx.estado === "PENDIENTE" && (
+                      <Badge variant="warning">Pendiente</Badge>
+                    )}
+                    {tx.estado_reintegro === "PENDIENTE" && (
+                      <Badge variant="indigo">
+                        Reintegro{" "}
+                        {tx.modo_reintegro === "DESDE_POZO" ? "Pozo" : "Pareja"}
+                      </Badge>
+                    )}
+                  </>
+                );
+
                 return (
                   <div
                     key={tx.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition hover:bg-white dark:hover:bg-[#171d29]/80"
+                    className="flex flex-col gap-1.5 px-3.5 py-3 transition hover:bg-white sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 dark:hover:bg-[#171d29]/80"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                          {tx.descripcion}
-                        </span>
-                        {tx.tipo === "EGRESO" ? (
-                          <ExpenseClassificationPill
-                            esFijo={tx.es_fijo}
-                            esNecesario={tx.es_necesario}
-                            onToggleFijo={() => toggleTransactionFijo(tx.id)}
-                            onToggleNecesario={() => toggleTransactionNecesario(tx.id)}
-                          />
-                        ) : (
-                          <Badge
-                            variant={
-                              tx.tipo === "INGRESO" ? "success" : "indigo"
-                            }
+                      <div className="flex items-start justify-between gap-2 sm:justify-start">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <span className="line-clamp-2 text-sm font-semibold leading-snug text-[#111318] sm:truncate dark:text-[#f3f4f6]">
+                            {tx.descripcion}
+                          </span>
+                          <div className="hidden sm:inline-flex sm:flex-wrap sm:items-center sm:gap-2">
+                            {renderTxBadges(false)}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right sm:hidden">
+                          <span
+                            className={`font-mono-num block text-sm font-bold ${
+                              tx.tipo === "INGRESO"
+                                ? "text-emerald-700 dark:text-emerald-400"
+                                : tx.tipo === "AHORRO"
+                                  ? "text-indigo-700 dark:text-indigo-400"
+                                  : "text-[#111318] dark:text-[#f3f4f6]"
+                            }`}
                           >
-                            {tx.tipo === "INGRESO" ? "Ingreso" : "Ahorro/Inv."}
-                          </Badge>
-                        )}
-                        {differsFromCalendar && (
-                          <Badge variant="default">
-                            <CalendarClock className="h-3 w-3" /> Imputa {formatPeriodLabel(effPeriod)}
-                          </Badge>
-                        )}
-                        {tx.estado === "PENDIENTE" && (
-                          <Badge variant="warning">Pendiente</Badge>
-                        )}
-                        {tx.estado_reintegro === "PENDIENTE" && (
-                          <Badge variant="indigo">
-                            Reintegro{" "}
-                            {tx.modo_reintegro === "DESDE_POZO"
-                              ? "Pozo"
-                              : "Pareja"}
-                          </Badge>
-                        )}
+                            {tx.tipo === "INGRESO" ? "+" : tx.tipo === "AHORRO" ? "★ " : "-"}
+                            {dual.primary}
+                          </span>
+                          <span className="font-mono-num block text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                            {dual.secondary}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                         <span>
                           <span className="font-mono-num">{tx.fecha}</span> ·{" "}
                           {cat?.nombre ?? "General"} · {tx.metodo_pago}
@@ -1024,14 +1236,14 @@ export function TransactionsView() {
                                     )
                                   );
                                 }}
-                                className="font-mono-num inline-flex items-center gap-1 rounded px-1 py-0.5 hover:bg-[#f5f4f0] dark:hover:bg-[#171d29]"
+                                className="font-mono-num inline-flex items-center gap-1 rounded-md border border-[#e2dfd6] bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#49505b] hover:bg-[#f5f4f0] sm:border-transparent sm:bg-transparent sm:px-1 sm:text-xs sm:font-normal sm:text-inherit dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db] dark:hover:bg-[#1b2230] sm:dark:border-transparent sm:dark:bg-transparent"
                                 title="Editar cotización aplicada a este movimiento"
                               >
-                                · TC ${tx.fx_rate_snapshot.toLocaleString("es-AR")}
+                                <span className="hidden sm:inline">· </span>TC ${tx.fx_rate_snapshot.toLocaleString("es-AR")}
                                 <Pencil className="h-2.5 w-2.5 opacity-70" />
                               </button>
                             ) : (
-                              <span className="font-mono-num">
+                              <span className="font-mono-num hidden sm:inline">
                                 · FX ${tx.fx_rate_snapshot}
                               </span>
                             )}
@@ -1053,9 +1265,23 @@ export function TransactionsView() {
                           </>
                         )}
                       </div>
+
+                      <div className="mt-1 flex items-center justify-between gap-2 sm:hidden">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {renderTxBadges(true)}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => deleteTransaction(tx.id)}
+                          className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                          title="Eliminar movimiento"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="hidden items-center gap-3 sm:flex">
                       <div className="text-right">
                         <span
                           className={`font-mono-num block text-sm font-bold ${

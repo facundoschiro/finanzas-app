@@ -171,8 +171,8 @@ export function HistoryView() {
     <div className="space-y-6">
       {/* CONTROLES DE PERÍODO Y MODO DE VALUACIÓN */}
       <Card>
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-5">
-          <div className="flex flex-wrap items-center gap-2">
+        <CardContent className="flex flex-col gap-3 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4 sm:pt-5">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:gap-2">
             {(
               [
                 { id: "3M", label: "3 meses" },
@@ -186,7 +186,7 @@ export function HistoryView() {
                 key={p.id}
                 type="button"
                 onClick={() => setPreset(p.id)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                   preset === p.id
                     ? "bg-[#111318] text-white dark:bg-[#eceae3] dark:text-[#0a0d12]"
                     : "border border-[#e2dfd6] bg-[#faf9f6] text-[#49505b] hover:bg-[#eceae3] dark:border-[#1f2735] dark:bg-[#171d29] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
@@ -197,7 +197,7 @@ export function HistoryView() {
             ))}
 
             {preset === "CUSTOM" && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <input
                   type="month"
                   value={customStart}
@@ -217,25 +217,26 @@ export function HistoryView() {
 
           {/* SWITCH TRIPLE DE VALUACIÓN */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-xl border border-[#e2dfd6] bg-[#f5f4f0] p-1 dark:border-[#1f2735] dark:bg-[#0d1118]">
+            <div className="grid w-full grid-cols-3 rounded-xl border border-[#e2dfd6] bg-[#f5f4f0] p-1 sm:flex sm:w-auto dark:border-[#1f2735] dark:bg-[#0d1118]">
               {(
                 [
-                  { id: "ARS_NOMINAL", label: "ARS Nominales" },
-                  { id: "ARS_REAL_HOY", label: "ARS de Hoy (IPC)" },
-                  { id: "USD_CONSTANTE", label: "USD Constantes" },
+                  { id: "ARS_NOMINAL", label: "ARS Nominales", shortLabel: "Nominal" },
+                  { id: "ARS_REAL_HOY", label: "ARS de Hoy (IPC)", shortLabel: "IPC Hoy" },
+                  { id: "USD_CONSTANTE", label: "USD Constantes", shortLabel: "USD" },
                 ] as const
               ).map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => setValuationMode(m.id)}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  className={`rounded-lg px-2 py-1.5 text-center text-xs font-semibold transition sm:px-2.5 ${
                     valuationMode === m.id
                       ? "bg-white text-[#111318] shadow-2xs dark:bg-[#171d29] dark:text-[#f3f4f6]"
                       : "text-[#747b88] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
                   }`}
                 >
-                  {m.label}
+                  <span className="sm:hidden">{m.shortLabel}</span>
+                  <span className="hidden sm:inline">{m.label}</span>
                 </button>
               ))}
             </div>
@@ -277,34 +278,34 @@ export function HistoryView() {
       </div>
 
       {/* 4 KPIs ACUMULADOS DEL PERÍODO */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
         <Card>
-          <CardContent className="pt-5">
-            <span className="text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
+          <CardContent className="p-3.5 pt-4 sm:p-5 sm:pt-5">
+            <span className="text-[11px] font-medium text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
               Ingresos acumulados
             </span>
-            <p className="font-mono-num mt-1.5 text-2xl font-bold text-[#111318] dark:text-[#f3f4f6]">
+            <p className="font-mono-num mt-1 text-lg font-bold text-[#111318] sm:mt-1.5 sm:text-2xl dark:text-[#f3f4f6]">
               {formatMoney(analytics.totals.ingresos, cur)}
             </p>
-            <p className="mt-1 text-xs text-[#747b88] dark:text-[#9ca3af]">
+            <p className="mt-1 hidden text-xs text-[#747b88] sm:block dark:text-[#9ca3af]">
               Total generado en el período
             </p>
           </CardContent>
         </Card>
 
         <Card>
-          <CardContent className="pt-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
+          <CardContent className="p-3.5 pt-4 sm:p-5 sm:pt-5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-medium text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                 Ahorro acumulado
               </span>
-              <PiggyBank className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <PiggyBank className="h-3.5 w-3.5 shrink-0 text-emerald-600 sm:h-4 sm:w-4 dark:text-emerald-400" />
             </div>
-            <p className="font-mono-num mt-1.5 text-2xl font-bold text-emerald-700 dark:text-emerald-400">
+            <p className="font-mono-num mt-1 text-lg font-bold text-emerald-700 sm:mt-1.5 sm:text-2xl dark:text-emerald-400">
               {formatMoney(analytics.totals.ahorro, cur)}
             </p>
-            <p className="mt-1 text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Tasa promedio:{" "}
+            <p className="mt-1 text-[10px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
+              Tasa:{" "}
               <strong className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
                 {analytics.totals.tasaAhorroPromedioPct}%
               </strong>{" "}
@@ -314,31 +315,31 @@ export function HistoryView() {
         </Card>
 
         <Card>
-          <CardContent className="pt-5">
-            <span className="text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
+          <CardContent className="p-3.5 pt-4 sm:p-5 sm:pt-5">
+            <span className="text-[11px] font-medium text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
               Egresos acumulados
             </span>
-            <p className="font-mono-num mt-1.5 text-2xl font-bold text-[#111318] dark:text-[#f3f4f6]">
+            <p className="font-mono-num mt-1 text-lg font-bold text-[#111318] sm:mt-1.5 sm:text-2xl dark:text-[#f3f4f6]">
               {formatMoney(analytics.totals.egresos, cur)}
             </p>
-            <p className="mt-1 text-xs text-[#747b88] dark:text-[#9ca3af]">
+            <p className="mt-1 hidden text-xs text-[#747b88] sm:block dark:text-[#9ca3af]">
               Incluye cuotas e impuestos de resumen
             </p>
           </CardContent>
         </Card>
 
         <Card className="border-amber-300/80 dark:border-amber-800/70">
-          <CardContent className="pt-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                Evitables / Gastos hormiga
+          <CardContent className="p-3.5 pt-4 sm:p-5 sm:pt-5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="truncate text-[11px] font-semibold text-amber-800 sm:text-xs dark:text-amber-300">
+                Evitables / Hormiga
               </span>
-              <Flame className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <Flame className="h-3.5 w-3.5 shrink-0 text-amber-600 sm:h-4 sm:w-4 dark:text-amber-400" />
             </div>
-            <p className="font-mono-num mt-1.5 text-2xl font-bold text-rose-600 dark:text-rose-400">
+            <p className="font-mono-num mt-1 text-lg font-bold text-rose-600 sm:mt-1.5 sm:text-2xl dark:text-rose-400">
               {formatMoney(analytics.totals.evitablesTotal, cur)}
             </p>
-            <p className="mt-1 text-xs text-[#747b88] dark:text-[#9ca3af]">
+            <p className="mt-1 text-[10px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
               <strong className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
                 {analytics.totals.evitablesPctDelGasto}%
               </strong>{" "}
