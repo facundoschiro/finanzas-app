@@ -206,14 +206,9 @@ export function TelegramAiView() {
             <span className="rounded-xl bg-sky-600 p-2 text-white dark:bg-sky-500">
               <Bot className="h-4 w-4" />
             </span>
-            <div>
-              <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Simulador en vivo del Bot de Telegram
-              </h2>
-              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Probá el enrutamiento automático y los botones directos contra tus datos
-              </p>
-            </div>
+            <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Simulador en vivo del Bot de Telegram
+            </h2>
           </div>
 
           <div className="flex rounded-xl border border-[#e2dfd6] bg-[#f5f4f0] p-1 text-xs font-semibold dark:border-[#1f2735] dark:bg-[#0d1118]">

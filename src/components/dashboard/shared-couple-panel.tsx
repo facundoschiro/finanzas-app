@@ -64,17 +64,12 @@ export function SharedCouplePanel() {
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
       {/* BALANCE DE REINTEGROS DOBLE MODALIDAD */}
       <Card className="lg:col-span-5">
-        <CardHeader className="flex flex-row items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-              <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Reintegros de {memberNames || "pareja"}
-              </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Separa lo que devuelve el Pozo (100%) de los saldos entre ustedes
-            </p>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Reintegros de {memberNames || "pareja"}
+            </h3>
           </div>
           {reimbursements.totalPendienteArs > 0 && (
             <button
@@ -149,17 +144,12 @@ export function SharedCouplePanel() {
 
       {/* POZO ACUMULADO HISTÓRICO + CAJITAS (SAVINGS GOALS) */}
       <Card className="lg:col-span-7">
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Home className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Pozo acumulado histórico y cajitas de la casa
-              </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Reserva acumulativa mes a mes para obra, emergencias y equipamiento
-            </p>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Home className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Pozo acumulado histórico y cajitas de la casa
+            </h3>
           </div>
           <button
             type="button"

@@ -1,6 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabasePublicKey, isSupabaseConfigured } from "./config";
+import { isMfaChallengeRequired } from "./mfa";
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({
@@ -66,10 +67,33 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  if (user && pathname === "/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
-    return NextResponse.redirect(url);
+  if (user) {
+    const hasVerifiedFactor = (user.factors ?? []).some(
+      (factor) => factor.status === "verified"
+    );
+    const { data: aalData } =
+      await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const needsMfa = isMfaChallengeRequired({
+      currentLevel: aalData?.currentLevel,
+      nextLevel: aalData?.nextLevel,
+      hasVerifiedFactor,
+    });
+
+    if (needsMfa && !isPublicRoute) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/login";
+      url.searchParams.set("mfa", "1");
+      if (pathname !== "/") {
+        url.searchParams.set("next", pathname);
+      }
+      return NextResponse.redirect(url);
+    }
+
+    if (!needsMfa && pathname === "/login") {
+      const url = request.nextUrl.clone();
+      url.pathname = "/";
+      return NextResponse.redirect(url);
+    }
   }
 
   return response;

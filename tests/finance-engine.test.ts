@@ -29,6 +29,12 @@ import {
   normalizeCategoryNameKey,
   parseAndValidateLocalBackup,
 } from "../src/lib/finance/cloud-migration";
+import {
+  isMfaChallengeRequired,
+  normalizeTotpQrDataUri,
+  sanitizeTotpCode,
+  translateMfaError,
+} from "../src/lib/supabase/mfa";
 import { parsePdfStatementText } from "../src/lib/finance/pdf-statement-parser";
 import {
   parseCsvTextToRows,
@@ -1707,4 +1713,33 @@ test("Migración localStorage -> nube valida respaldos, resume movimientos y nor
     normalizeCategoryNameKey("  Supermercado  y  Almacén "),
     "supermercado y almacen"
   );
+});
+
+
+test("Helpers MFA 2FA normalizan SVG QR con #, sanitizan código TOTP y evalúan AAL2", () => {
+  const rawQr = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg"><rect fill="#000"/></svg>';
+  const normalized = normalizeTotpQrDataUri(rawQr);
+  assert.equal(normalized.startsWith("data:image/svg+xml;utf-8,%3Csvg"), true);
+  assert.equal(normalized.includes("#"), false);
+
+  assert.equal(sanitizeTotpCode("12a-34 5678"), "123456");
+
+  assert.equal(
+    isMfaChallengeRequired({ currentLevel: "aal1", nextLevel: "aal2", hasVerifiedFactor: true }),
+    true
+  );
+  assert.equal(
+    isMfaChallengeRequired({ currentLevel: "aal2", nextLevel: "aal2", hasVerifiedFactor: true }),
+    false
+  );
+  assert.equal(
+    isMfaChallengeRequired({ currentLevel: "aal1", nextLevel: "aal1", hasVerifiedFactor: false }),
+    false
+  );
+  assert.equal(
+    isMfaChallengeRequired({ currentLevel: "aal1", nextLevel: "aal1", hasVerifiedFactor: true }),
+    true
+  );
+
+  assert.match(translateMfaError("Invalid TOTP code entered"), /Código incorrecto/i);
 });

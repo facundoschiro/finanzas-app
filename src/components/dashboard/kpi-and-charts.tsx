@@ -901,14 +901,9 @@ export function KpiAndChartsSection() {
         {/* MATRIZ ESPACIAL 2×2 CON INSPECCIÓN AL HACER CLIC */}
         <Card className="lg:col-span-7">
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Matriz de gastos 2×2
-              </h3>
-              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Tocá cualquier cuadrante para ver sus categorías y movimientos sin salir del Panorama
-              </p>
-            </div>
+            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Matriz de gastos 2×2
+            </h3>
             <span className="font-mono-num text-xs font-semibold text-[#49505b] dark:text-[#9ca3af]">
               Total: {formatMoney(budgetSummary.egresosTotales, cur)}
             </span>

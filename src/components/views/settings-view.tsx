@@ -3,33 +3,24 @@
 import React, { useEffect, useState } from "react";
 import {
   Check,
-  Cloud,
   Copy,
   Download,
   FileText,
-  HardDrive,
   Home,
-  LogOut,
   Plus,
   RefreshCw,
   Save,
   Tag,
   Trash2,
-  Upload,
   UserPlus,
   Users,
 } from "lucide-react";
 import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
+import { MfaSecurityCard } from "@/components/settings/mfa-security-card";
 import { useFinance } from "@/context/finance-context";
 import { downloadTextFile } from "@/lib/finance/browser-download";
-import {
-  parseAndValidateLocalBackup,
-  type LocalBackupSummary,
-} from "@/lib/finance/cloud-migration";
 import { generateTransactionsCsv } from "@/lib/finance/export-csv";
 import { generateFinancialRadiographyMarkdown } from "@/lib/finance/export-markdown";
-import { getTodayIso } from "@/lib/utils";
-import type { FinanceStateSnapshot } from "@/lib/demo-data";
 import type { ExchangeRateType } from "@/types/finance";
 
 const inputClass =
@@ -68,23 +59,8 @@ export function SettingsView() {
     regenerateInviteCode,
     leaveSharedWorkspace,
     removeWorkspaceMember,
-    importLocalBackupToCloud,
-    signOutAccount,
     resetDemoData,
   } = useFinance();
-
-  // Estado Cuenta, Nube y Migración localStorage -> Nube
-  const [backupCandidate, setBackupCandidate] = useState<{
-    snapshot: FinanceStateSnapshot;
-    summary: LocalBackupSummary;
-    sourceLabel: string;
-  } | null>(null);
-  const [includeSharedInImport, setIncludeSharedInImport] = useState(true);
-  const [migrationLoading, setMigrationLoading] = useState(false);
-  const [migrationStatus, setMigrationStatus] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
 
   // Estado Fondo Común compartido
   const [newSharedName, setNewSharedName] = useState("Fondo Común / Casa");
@@ -95,24 +71,6 @@ export function SettingsView() {
     text: string;
   } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
-
-  useEffect(() => {
-    if (state.mode !== "supabase") return;
-    try {
-      const raw = window.localStorage.getItem("finanzas_local_v1");
-      if (!raw) return;
-      const parsed = parseAndValidateLocalBackup(raw);
-      if (parsed.ok && parsed.summary.hasAnyData) {
-        setBackupCandidate({
-          snapshot: parsed.snapshot,
-          summary: parsed.summary,
-          sourceLabel: "Datos detectados en este navegador (finanzas_local_v1)",
-        });
-      }
-    } catch {
-      // Ignore storage read errors
-    }
-  }, [state.mode]);
 
   const [pctAhorro, setPctAhorro] = useState(String(activeWorkspace.pct_ahorro));
   const [pctNecesarios, setPctNecesarios] = useState(
@@ -248,60 +206,6 @@ export function SettingsView() {
     )
   );
 
-  const handleExportJsonBackup = () => {
-    const json = JSON.stringify(state, null, 2);
-    downloadTextFile(
-      `finanzas-respaldo-${getTodayIso()}.json`,
-      json,
-      "application/json"
-    );
-  };
-
-  const handleUploadBackupFile = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setMigrationStatus(null);
-    const text = await file.text();
-    const parsed = parseAndValidateLocalBackup(text);
-    if (!parsed.ok) {
-      setMigrationStatus({ kind: "error", text: parsed.error });
-      return;
-    }
-    setBackupCandidate({
-      snapshot: parsed.snapshot,
-      summary: parsed.summary,
-      sourceLabel: `Archivo cargado: ${file.name}`,
-    });
-  };
-
-  const handleImportBackupToCloud = async () => {
-    if (!backupCandidate) return;
-    setMigrationLoading(true);
-    setMigrationStatus(null);
-    try {
-      const res = await importLocalBackupToCloud(backupCandidate.snapshot, {
-        importShared: includeSharedInImport,
-      });
-      if (!res.ok) {
-        setMigrationStatus({
-          kind: "error",
-          text: res.error ?? "No se pudieron importar los datos.",
-        });
-        return;
-      }
-      const c = res.counts ?? {};
-      setMigrationStatus({
-        kind: "success",
-        text: `Importación completada: ${c.transactions ?? 0} movimientos, ${c.creditCards ?? 0} tarjetas, ${c.installmentPlans ?? 0} planes en cuotas (${c.installments ?? 0} cuotas) y ${c.savingsGoals ?? 0} metas.`,
-      });
-    } finally {
-      setMigrationLoading(false);
-    }
-  };
-
   const handleCreateShared = async (e: React.FormEvent) => {
     e.preventDefault();
     setSharedActionLoading(true);
@@ -430,131 +334,6 @@ export function SettingsView() {
 
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      {/* CUENTA, NUBE Y MIGRACIÓN DE DATOS LOCALES */}
-      <Card className="lg:col-span-6">
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {state.mode === "supabase" ? (
-                <Cloud className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <HardDrive className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              )}
-              <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Cuenta y Sincronización
-              </h2>
-            </div>
-            <Badge variant={state.mode === "supabase" ? "success" : "info"}>
-              {state.mode === "supabase" ? "Nube (Supabase)" : "Guardado local"}
-            </Badge>
-          </div>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            {state.mode === "supabase"
-              ? "Tus datos se sincronizan automáticamente entre tu PC y tu celular"
-              : "Los datos se guardan solo en este navegador. Exportá o migrálos cuando quieras."}
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {state.mode === "supabase" && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3.5 dark:border-[#1f2735] dark:bg-[#171d29]">
-              <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                  {state.currentUser.nombre}
-                </p>
-                <p className="truncate text-xs text-[#747b88] dark:text-[#9ca3af]">
-                  {state.currentUser.email}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => signOutAccount()}
-                className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-800/70 dark:bg-[#11161f] dark:text-rose-300"
-              >
-                <LogOut className="h-3.5 w-3.5" /> Cerrar sesión
-              </button>
-            </div>
-          )}
-
-          <div className="space-y-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3.5 dark:border-[#1f2735] dark:bg-[#171d29]">
-            <p className="text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
-              Respaldo y migración de datos locales
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={handleExportJsonBackup}
-                className="flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] hover:bg-[#eceae3]/60 dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#f3f4f6]"
-              >
-                <Download className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Exportar respaldo (.json)
-              </button>
-
-              {state.mode === "supabase" && (
-                <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] hover:bg-[#eceae3]/60 dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#f3f4f6]">
-                  <Upload className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                  Cargar respaldo (.json)
-                  <input
-                    type="file"
-                    accept="application/json,.json"
-                    onChange={handleUploadBackupFile}
-                    className="hidden"
-                  />
-                </label>
-              )}
-            </div>
-
-            {state.mode === "supabase" && backupCandidate && (
-              <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs dark:border-emerald-800/70 dark:bg-emerald-950/30">
-                <p className="font-semibold text-emerald-950 dark:text-emerald-200">
-                  {backupCandidate.sourceLabel}
-                </p>
-                <p className="text-[11px] text-emerald-900 dark:text-emerald-300">
-                  {backupCandidate.summary.totalTransactions} movimientos ·{" "}
-                  {backupCandidate.summary.creditCards} tarjetas ·{" "}
-                  {backupCandidate.summary.installmentPlans} planes en cuotas (
-                  {backupCandidate.summary.installments} cuotas) ·{" "}
-                  {backupCandidate.summary.savingsGoals} metas
-                </p>
-                {backupCandidate.summary.hasSharedData && (
-                  <label className="flex items-center gap-2 text-[11px] font-medium text-emerald-950 dark:text-emerald-200">
-                    <input
-                      type="checkbox"
-                      checked={includeSharedInImport}
-                      onChange={(e) => setIncludeSharedInImport(e.target.checked)}
-                    />
-                    Incluir datos del Fondo Común local (
-                    {backupCandidate.summary.sharedName ?? "Compartido"})
-                  </label>
-                )}
-                <button
-                  type="button"
-                  disabled={migrationLoading}
-                  onClick={handleImportBackupToCloud}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12]"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  {migrationLoading
-                    ? "Importando a la nube..."
-                    : "Importar a mi cuenta en la nube"}
-                </button>
-              </div>
-            )}
-
-            {migrationStatus && (
-              <p
-                className={`rounded-lg p-2.5 text-xs font-semibold ${
-                  migrationStatus.kind === "error"
-                    ? "bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-200"
-                    : "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
-                }`}
-              >
-                {migrationStatus.text}
-              </p>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
       {/* FONDO COMÚN Y MIEMBROS COMPARTIDOS */}
       <Card className="lg:col-span-6">
         <CardHeader>
@@ -572,9 +351,6 @@ export function SettingsView() {
               </Badge>
             )}
           </div>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Compartí gastos de casa, cuotas y pozo común con tu pareja en tiempo real
-          </p>
         </CardHeader>
         <CardContent className="space-y-4">
           {state.mode === "demo" ? (
@@ -770,9 +546,6 @@ export function SettingsView() {
           <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
             Configuración de {activeWorkspace.nombre}
           </h2>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Regla presupuestaria inversa, dólar histórico y vinculación Telegram
-          </p>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSaveWorkspace} className="space-y-4">
@@ -939,9 +712,6 @@ export function SettingsView() {
           <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
             Reglas de autocompletado
           </h3>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Clasifican automáticamente tus gastos de la web y del Bot de Telegram
-          </p>
         </CardHeader>
         <CardContent className="space-y-4">
           <form
@@ -1041,9 +811,6 @@ export function SettingsView() {
               Categorías ({visibleCategories.length})
             </h3>
           </div>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Sumá rubros propios para clasificar movimientos en {activeWorkspace.nombre}
-          </p>
         </CardHeader>
         <CardContent className="space-y-4">
           <form
@@ -1139,9 +906,6 @@ export function SettingsView() {
           <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
             Exportar datos ({selectedPeriod})
           </h3>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Descargá tus movimientos en planilla o un informe completo en Markdown para analizar con IA
-          </p>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
           <button
@@ -1162,6 +926,8 @@ export function SettingsView() {
           </button>
         </CardContent>
       </Card>
+
+      {state.mode === "supabase" && <MfaSecurityCard />}
     </div>
   );
 }

@@ -287,9 +287,6 @@ export function HistoryView() {
             <p className="font-mono-num mt-1 text-lg font-bold text-[#111318] sm:mt-1.5 sm:text-2xl dark:text-[#f3f4f6]">
               {formatMoney(analytics.totals.ingresos, cur)}
             </p>
-            <p className="mt-1 hidden text-xs text-[#747b88] sm:block dark:text-[#9ca3af]">
-              Total generado en el período
-            </p>
           </CardContent>
         </Card>
 
@@ -321,9 +318,6 @@ export function HistoryView() {
             </span>
             <p className="font-mono-num mt-1 text-lg font-bold text-[#111318] sm:mt-1.5 sm:text-2xl dark:text-[#f3f4f6]">
               {formatMoney(analytics.totals.egresos, cur)}
-            </p>
-            <p className="mt-1 hidden text-xs text-[#747b88] sm:block dark:text-[#9ca3af]">
-              Incluye cuotas e impuestos de resumen
             </p>
           </CardContent>
         </Card>
@@ -359,9 +353,6 @@ export function HistoryView() {
             <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
               Evolución mes a mes ({cur === "USD" ? "USD Constantes" : valuationMode === "ARS_REAL_HOY" ? "ARS Ajustados por IPC" : "ARS Nominales"})
             </h2>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Compará ingresos, egresos y ahorro en la misma vara de valor
-            </p>
           </CardHeader>
           <CardContent>
             <div className="h-72 w-full min-w-0">
@@ -414,9 +405,6 @@ export function HistoryView() {
             <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
               En qué se fue el dinero ({analytics.months.length} meses)
             </h3>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Cuadrantes 2×2 acumulados y top categorías
-            </p>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -470,14 +458,9 @@ export function HistoryView() {
       {/* LUPITA DE INFLACIÓN: COMPARADOR PUNTA A PUNTA */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-              Lupita de inflación (comparador punta a punta)
-            </h3>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Medí si tu sueldo o un gasto puntual (ej. supermercado, alquiler) le ganó o perdió contra el IPC y el dólar
-            </p>
-          </div>
+          <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+            Lupita de inflación (comparador punta a punta)
+          </h3>
           <div className="flex flex-wrap gap-1.5">
             {[
               { label: "Sueldo", search: "sueldo", cat: "" },

@@ -903,11 +903,6 @@ export function TransactionsView() {
             </div>
           ) : (
             <div className="divide-y divide-[#e2dfd6] rounded-xl border border-[#e2dfd6] bg-[#faf9f6]/60 dark:divide-[#1f2735] dark:border-[#1f2735] dark:bg-[#0d1118]/60">
-              <div className="px-4 py-2 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                Tip: tocá <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">Fijo/Variable</span> o{" "}
-                <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">Necesario/Evitable</span>{" "}
-                en cualquier gasto para cambiarlo al instante.
-              </div>
               {filteredRows.map((row) => {
                 if (row.kind === "INSTALLMENT") {
                   const { inst, plan, cardName } = row;

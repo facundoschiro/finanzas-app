@@ -1,4 +1,5 @@
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { isMfaChallengeRequired } from "@/lib/supabase/mfa";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import type {
   CardStatementOverride,
@@ -48,6 +49,21 @@ export async function loadInitialFinanceData(): Promise<HydratedFinanceData | nu
   } = await supabase.auth.getUser();
 
   if (!user) return null;
+
+  const hasVerifiedFactor = (user.factors ?? []).some(
+    (factor) => factor.status === "verified"
+  );
+  const { data: aalData } =
+    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (
+    isMfaChallengeRequired({
+      currentLevel: aalData?.currentLevel,
+      nextLevel: aalData?.nextLevel,
+      hasVerifiedFactor,
+    })
+  ) {
+    return null;
+  }
 
   let [{ data: profile }, { data: workspacesData }] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),

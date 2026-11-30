@@ -230,14 +230,9 @@ export function CardsView() {
       {/* MIS TARJETAS DE CRÉDITO */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-              Tarjetas de crédito
-            </h2>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Configurá cierres y vencimientos o cargá compras en 1 pago / cuotas directo desde + Movimiento
-            </p>
-          </div>
+          <h2 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+            Tarjetas de crédito
+          </h2>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -437,14 +432,9 @@ export function CardsView() {
       {/* RESÚMENES DEL PERÍODO + IMPUESTOS + BOTÓN CONCILIADOR */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-              Resúmenes del período — {formatPeriodLong(selectedPeriod)}
-            </h3>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Ajustá fecha real de cierre/vencimiento e impuestos/sellos bancarios, o conciliá un extracto completo.
-            </p>
-          </div>
+          <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+            Resúmenes del período — {formatPeriodLong(selectedPeriod)}
+          </h3>
           <ReconcileLaunchButton
             source="CREDIT_CARD"
             label="Conciliar / Subir PDF o Excel"
@@ -666,16 +656,11 @@ export function CardsView() {
       {/* CALCULADORA ¿CUOTAS O CONTADO? 2.0 */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Calculator className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Calculadora 2.0: Cuotas vs. Contado (con Billetera Remunerada)
-              </h3>
-            </div>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              Convierte tu TNA anual (ej. Mercado Pago) a tasa diaria y simula el saldo restante tras pagar cada cuota.
-            </p>
+          <div className="flex items-center gap-2">
+            <Calculator className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Calculadora 2.0: Cuotas vs. Contado (con Billetera Remunerada)
+            </h3>
           </div>
           {wsCards[0] && (
             <button

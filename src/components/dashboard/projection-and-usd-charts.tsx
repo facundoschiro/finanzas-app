@@ -290,9 +290,6 @@ export function ProjectionAndUsdCharts() {
           <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
             Sueldo comprometido a futuro (12 meses)
           </h3>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Proyección de cuotas pendientes por tarjeta en pesos nominales
-          </p>
         </CardHeader>
         <CardContent>
           <div className="h-64 w-full min-w-0">
@@ -355,9 +352,6 @@ export function ProjectionAndUsdCharts() {
           <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
             Evolución histórica en USD constantes
           </h3>
-          <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-            Calculado con la cotización histórica sellada de cada período ({state.exchangeRates.length} registros)
-          </p>
         </CardHeader>
         <CardContent>
           <div className="h-64 w-full min-w-0">
@@ -413,17 +407,12 @@ export function ProjectionAndUsdCharts() {
 
       {/* PLATA QUE SE LIBERA POR FIN DE CUOTAS (PRÓXIMOS 12 MESES) */}
       <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <CalendarCheck2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Plata que se libera por fin de cuotas (12 meses)
-              </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
-              En qué mes terminás de pagar cada compra en cuotas y cuánto alivio mensual recuperás
-            </p>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <CalendarCheck2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              Plata que se libera por fin de cuotas (12 meses)
+            </h3>
           </div>
 
           {firstReleasePoint && (
