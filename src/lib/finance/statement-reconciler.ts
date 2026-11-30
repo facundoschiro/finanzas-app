@@ -9,6 +9,8 @@ import {
   getEffectiveTransactionPeriod,
 } from "@/lib/utils";
 import type {
+  CardStatementOverride,
+  Category,
   Currency,
   Installment,
   InstallmentPlan,
@@ -35,6 +37,7 @@ export interface ReconciledStatementLine {
   tipo: TransactionType;
   status: ReconcileStatus;
   includeTaxInCardOverride: boolean;
+  taxAlreadyImputed?: boolean;
   category_id: string | null;
   es_fijo: boolean;
   es_necesario: boolean;
@@ -426,13 +429,234 @@ function buildMatcherCandidates(params: {
   return candidates;
 }
 
+function findMatchingTaxSubsetIndices(
+  signedAmounts: number[],
+  targetArs: number,
+  tolerance = 5
+): Set<number> | null {
+  const n = signedAmounts.length;
+  if (n === 0 || n > 12 || targetArs <= 0) return null;
+
+  let bestMask: number | null = null;
+  let bestDiff = Infinity;
+  let bestCount = Infinity;
+
+  const maxMask = (1 << n) - 2; // Excluir vacío y conjunto completo
+  for (let mask = 1; mask <= maxMask; mask++) {
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) {
+        sum += signedAmounts[i];
+        count++;
+      }
+    }
+    const diff = Math.abs(Math.round(sum) - targetArs);
+    if (diff <= tolerance) {
+      if (diff < bestDiff || (diff === bestDiff && count < bestCount)) {
+        bestDiff = diff;
+        bestCount = count;
+        bestMask = mask;
+      }
+    }
+  }
+
+  if (bestMask === null) return null;
+  const result = new Set<number>();
+  for (let i = 0; i < n; i++) {
+    if (bestMask & (1 << i)) result.add(i);
+  }
+  return result;
+}
+
+export function reconcileTaxLines(params: {
+  lines: ReconciledStatementLine[];
+  workspaceId: string;
+  targetPeriod: string;
+  cardId?: string | null;
+  existingCardStatementOverrides?: CardStatementOverride[];
+  existingTransactions: Transaction[];
+  currentFxRate: number;
+}): ReconciledStatementLine[] {
+  const {
+    lines,
+    workspaceId,
+    targetPeriod,
+    cardId,
+    existingCardStatementOverrides = [],
+    existingTransactions,
+    currentFxRate,
+  } = params;
+
+  const taxIndices: number[] = [];
+  lines.forEach((line, idx) => {
+    if (line.status === "TAX_FEE") taxIndices.push(idx);
+  });
+
+  if (taxIndices.length === 0) return lines;
+
+  const nextLines = [...lines];
+
+  if (cardId) {
+    const existingOverride = existingCardStatementOverrides.find(
+      (o) =>
+        o.workspace_id === workspaceId &&
+        o.card_id === cardId &&
+        o.periodo === targetPeriod
+    );
+    const existingTaxArs = existingOverride?.impuestos_resumen_ars ?? 0;
+    const signedAmounts = taxIndices.map(
+      (idx) =>
+        (nextLines[idx].tipo === "INGRESO" ? -1 : 1) *
+        toArs(nextLines[idx].monto, nextLines[idx].moneda, currentFxRate)
+    );
+    const statementNetTaxArs = Math.max(
+      0,
+      Math.round(signedAmounts.reduce((a, b) => a + b, 0))
+    );
+
+    const clearMatchFields = (line: ReconciledStatementLine): ReconciledStatementLine => {
+      const updated = { ...line };
+      delete updated.matchedTransactionId;
+      delete updated.matchedDescripcion;
+      delete updated.matchedFecha;
+      delete updated.matchedMontoArs;
+      return updated;
+    };
+
+    if (existingTaxArs <= 0 || statementNetTaxArs === 0) {
+      for (const idx of taxIndices) {
+        const line = clearMatchFields(nextLines[idx]);
+        line.includeTaxInCardOverride = true;
+        line.taxAlreadyImputed = false;
+        if (
+          line.reasonHint === "Ya imputado en impuestos del resumen" ||
+          line.reasonHint === "Ya hay impuestos cargados en este resumen" ||
+          line.reasonHint === "Ya registrado"
+        ) {
+          delete line.reasonHint;
+        }
+        nextLines[idx] = line;
+      }
+      return nextLines;
+    }
+
+    if (existingTaxArs >= statementNetTaxArs - 5) {
+      const exactMatch = Math.abs(existingTaxArs - statementNetTaxArs) <= 5;
+      const hint = exactMatch
+        ? "Ya imputado en impuestos del resumen"
+        : "Ya hay impuestos cargados en este resumen";
+      for (const idx of taxIndices) {
+        const line = clearMatchFields(nextLines[idx]);
+        line.includeTaxInCardOverride = false;
+        line.taxAlreadyImputed = true;
+        line.reasonHint = hint;
+        nextLines[idx] = line;
+      }
+      return nextLines;
+    }
+
+    const subsetIndices = findMatchingTaxSubsetIndices(
+      signedAmounts,
+      existingTaxArs,
+      5
+    );
+    taxIndices.forEach((lineIdx, pos) => {
+      const line = clearMatchFields(nextLines[lineIdx]);
+      if (subsetIndices?.has(pos)) {
+        line.includeTaxInCardOverride = false;
+        line.taxAlreadyImputed = true;
+        line.reasonHint = "Ya imputado en impuestos del resumen";
+      } else {
+        line.includeTaxInCardOverride = true;
+        line.taxAlreadyImputed = false;
+        if (
+          line.reasonHint === "Ya imputado en impuestos del resumen" ||
+          line.reasonHint === "Ya hay impuestos cargados en este resumen" ||
+          line.reasonHint === "Ya registrado"
+        ) {
+          delete line.reasonHint;
+        }
+      }
+      nextLines[lineIdx] = line;
+    });
+    return nextLines;
+  }
+
+  // Caso B: Cuenta bancaria / Mercado Pago / movimientos sueltos
+  const candidates = buildMatcherCandidates({
+    workspaceId,
+    targetPeriod,
+    existingTransactions,
+    existingInstallments: [],
+    existingPlans: [],
+    currentFxRate,
+  });
+
+  const taxMatchables = taxIndices.map((idx) => ({
+    index: idx,
+    entry: {
+      tipo: nextLines[idx].tipo,
+      descripcion: nextLines[idx].descripcion,
+      fecha: nextLines[idx].fecha,
+      monto: nextLines[idx].monto,
+      moneda: nextLines[idx].moneda,
+    },
+  }));
+
+  const matchedByIdx = assignBestCandidateMatches(
+    taxMatchables,
+    candidates,
+    currentFxRate
+  );
+
+  for (const idx of taxIndices) {
+    const match = matchedByIdx.get(idx);
+    if (match) {
+      nextLines[idx] = {
+        ...nextLines[idx],
+        includeTaxInCardOverride: false,
+        taxAlreadyImputed: true,
+        matchedTransactionId: match.id,
+        matchedDescripcion: match.descripcion,
+        matchedFecha: match.fecha,
+        matchedMontoArs: Math.round(match.montoArs),
+        reasonHint: "Ya registrado",
+      };
+    } else {
+      const cleaned = {
+        ...nextLines[idx],
+        includeTaxInCardOverride: true,
+        taxAlreadyImputed: false,
+      };
+      delete cleaned.matchedTransactionId;
+      delete cleaned.matchedDescripcion;
+      delete cleaned.matchedFecha;
+      delete cleaned.matchedMontoArs;
+      if (
+        cleaned.reasonHint === "Ya imputado en impuestos del resumen" ||
+        cleaned.reasonHint === "Ya hay impuestos cargados en este resumen" ||
+        cleaned.reasonHint === "Ya registrado"
+      ) {
+        delete cleaned.reasonHint;
+      }
+      nextLines[idx] = cleaned;
+    }
+  }
+
+  return nextLines;
+}
+
 export function reconcileParsedPdfEntries(params: {
   parsed: ParsedPdfStatementResult;
   workspaceId: string;
   targetPeriod: string;
+  cardId?: string | null;
   existingTransactions: Transaction[];
   existingInstallments?: Installment[];
   existingPlans?: InstallmentPlan[];
+  existingCardStatementOverrides?: CardStatementOverride[];
+  categories?: Category[];
   rules: KeywordRule[];
   currentFxRate: number;
   consolidateYields?: boolean;
@@ -442,9 +666,12 @@ export function reconcileParsedPdfEntries(params: {
     parsed,
     workspaceId,
     targetPeriod,
+    cardId,
     existingTransactions,
     existingInstallments = [],
     existingPlans = [],
+    existingCardStatementOverrides = [],
+    categories,
     rules,
     currentFxRate,
     consolidateYields = true,
@@ -522,7 +749,13 @@ export function reconcileParsedPdfEntries(params: {
     currentFxRate
   );
 
-  return effectiveEntries.map((entry, idx) => {
+  const incomeCategoryId = categories
+    ? (categories.find(
+        (c) => c.id === "cat-sueldo" || /sueldo|ingreso/i.test(c.nombre)
+      )?.id ?? null)
+    : null;
+
+  const lines: ReconciledStatementLine[] = effectiveEntries.map((entry, idx) => {
     const uid = `pdf-${idx}-${entry.fecha}`;
 
     if (entry.entryKind === "TAX_FEE" || entry.entryKind === "TAX_CREDIT") {
@@ -597,7 +830,7 @@ export function reconcileParsedPdfEntries(params: {
       includeTaxInCardOverride: false,
       category_id:
         rule?.category_id ??
-        (entry.tipo === "INGRESO" ? "cat-sueldo" : null),
+        (entry.tipo === "INGRESO" ? incomeCategoryId : null),
       es_fijo: rule?.es_fijo ?? Boolean(entry.cuotaActual),
       es_necesario: rule?.es_necesario ?? true,
       metodo_pago: entry.metodo_pago,
@@ -616,16 +849,28 @@ export function reconcileParsedPdfEntries(params: {
       matchedMontoArs: match ? Math.round(match.montoArs) : undefined,
     };
   });
+
+  return reconcileTaxLines({
+    lines,
+    workspaceId,
+    targetPeriod,
+    cardId,
+    existingCardStatementOverrides,
+    existingTransactions,
+    currentFxRate,
+  });
 }
 
 export function parseAndReconcileStatement(params: {
   rawText: string;
   workspaceId: string;
   targetPeriod: string; // YYYY-MM
+  cardId?: string | null;
   defaultPaymentMethod: PaymentMethod;
   existingTransactions: Transaction[];
   existingInstallments?: Installment[];
   existingPlans?: InstallmentPlan[];
+  existingCardStatementOverrides?: CardStatementOverride[];
   rules: KeywordRule[];
   currentFxRate: number;
 }): ReconciledStatementLine[] {
@@ -633,10 +878,12 @@ export function parseAndReconcileStatement(params: {
     rawText,
     workspaceId,
     targetPeriod,
+    cardId,
     defaultPaymentMethod,
     existingTransactions,
     existingInstallments = [],
     existingPlans = [],
+    existingCardStatementOverrides = [],
     rules,
     currentFxRate,
   } = params;
@@ -740,7 +987,7 @@ export function parseAndReconcileStatement(params: {
     currentFxRate
   );
 
-  return rawRows.map((row, rowIdx) => {
+  const reconciledLines: ReconciledStatementLine[] = rawRows.map((row, rowIdx) => {
     if (row.isTax) {
       return {
         id: `rec-${row.idx}-${Date.now()}`,
@@ -779,6 +1026,16 @@ export function parseAndReconcileStatement(params: {
       matchedFecha: match?.fecha,
       matchedMontoArs: match ? Math.round(match.montoArs) : undefined,
     };
+  });
+
+  return reconcileTaxLines({
+    lines: reconciledLines,
+    workspaceId,
+    targetPeriod,
+    cardId,
+    existingCardStatementOverrides,
+    existingTransactions,
+    currentFxRate,
   });
 }
 

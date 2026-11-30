@@ -6,6 +6,7 @@ import {
   buildCashReconciliationAdjustment,
   calculateCashWalletBalance,
   calculateUnifiedBudget,
+  toArs,
 } from "@/lib/finance/budget";
 import { getLatestExchangeRate } from "@/lib/finance/exchange-rate";
 import {
@@ -17,8 +18,14 @@ import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loadInitialFinanceData } from "@/lib/supabase/data-loader";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { sendTelegramMessage } from "@/lib/telegram/api";
-import { formatMoney, getCurrentPeriod, getTodayIso } from "@/lib/utils";
+import {
+  addMonthsToPeriod,
+  formatMoney,
+  getCurrentPeriod,
+  getTodayIso,
+} from "@/lib/utils";
 import type {
+  CardStatementOverride,
   CreditCard,
   Currency,
   ExchangeRate,
@@ -666,6 +673,417 @@ export async function removeWorkspaceMemberAction(
 
   revalidatePath("/");
   return { ok: true };
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeUuid(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return UUID_RE.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeIsoDate(value: string | null | undefined, fallback: string): string {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return value.trim();
+  }
+  return fallback;
+}
+
+function chunkArray<T>(items: T[], chunkSize = 500): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
+
+export interface ImportStatementLineInput {
+  tipo: TransactionType;
+  descripcion: string;
+  monto: number;
+  moneda: Currency;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  metodo_pago: PaymentMethod;
+  fecha: string;
+  cuotaActual?: number;
+  cantidadCuotas?: number;
+}
+
+export async function importReconciledStatementAction(input: {
+  workspaceId: string;
+  cardId?: string | null;
+  period: string;
+  closingDate?: string | null;
+  dueDate?: string | null;
+  newLines: ImportStatementLineInput[];
+  taxLines: ImportStatementLineInput[];
+}) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) {
+    return {
+      ok: false as const,
+      mode: "demo" as const,
+      error: "Sesión no autenticada.",
+    };
+  }
+
+  if (!/^\d{4}-\d{2}$/.test(input.period)) {
+    return {
+      ok: false as const,
+      error: "El período presupuestario destino es inválido.",
+    };
+  }
+
+  const cardId = sanitizeUuid(input.cardId);
+  const newLines = input.newLines ?? [];
+  const taxLines = input.taxLines ?? [];
+  const closingDate =
+    typeof input.closingDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.closingDate)
+      ? input.closingDate
+      : null;
+  const dueDate =
+    typeof input.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate)
+      ? input.dueDate
+      : null;
+
+  if (newLines.length === 0 && taxLines.length === 0 && !closingDate && !dueDate) {
+    return {
+      ok: true as const,
+      transactions: [] as Transaction[],
+      plans: [] as InstallmentPlan[],
+      installments: [] as Installment[],
+      cardStatementOverride: null as CardStatementOverride | null,
+      importedCount: 0,
+      taxAddedArs: 0,
+    };
+  }
+
+  const [{ data: wsData, error: wsError }, { data: ratesData }, { data: overrideData }] =
+    await Promise.all([
+      supabase
+        .from("workspaces")
+        .select("*")
+        .eq("id", input.workspaceId)
+        .single(),
+      supabase
+        .from("exchange_rates")
+        .select("*")
+        .order("fecha", { ascending: false })
+        .limit(60),
+      cardId
+        ? supabase
+            .from("card_statement_overrides")
+            .select("*")
+            .eq("card_id", cardId)
+            .eq("periodo", input.period)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+
+  if (wsError || !wsData) {
+    return {
+      ok: false as const,
+      error: wsError?.message ?? "No se encontró el espacio de trabajo.",
+    };
+  }
+
+  const workspace = wsData as Workspace;
+  const rates = (ratesData ?? []) as ExchangeRate[];
+  const refRateType = workspace.tipo_dolar_referencia ?? "MEP";
+  const isShared = workspace.tipo === "SHARED";
+  const fallbackDate = `${input.period}-10`;
+  const latestFx = getLatestExchangeRate(rates, refRateType, fallbackDate);
+
+  const planSpecs: Array<{
+    line: ImportStatementLineInput;
+    firstPeriod: string;
+    cantidadCuotas: number;
+    fechaCompra: string;
+  }> = [];
+  const txSpecs: ImportStatementLineInput[] = [];
+
+  for (const line of newLines) {
+    if (
+      cardId &&
+      line.tipo === "EGRESO" &&
+      typeof line.cantidadCuotas === "number" &&
+      line.cantidadCuotas > 1 &&
+      typeof line.cuotaActual === "number" &&
+      line.cuotaActual >= 1
+    ) {
+      const cantidadCuotas = Math.min(60, Math.max(2, Math.round(line.cantidadCuotas)));
+      const cuotaActual = Math.min(cantidadCuotas, Math.max(1, Math.round(line.cuotaActual)));
+      planSpecs.push({
+        line,
+        cantidadCuotas,
+        firstPeriod: addMonthsToPeriod(input.period, -(cuotaActual - 1)),
+        fechaCompra: sanitizeIsoDate(line.fecha, fallbackDate),
+      });
+    } else {
+      txSpecs.push(line);
+    }
+  }
+
+  if (!cardId && taxLines.length > 0) {
+    for (const tax of taxLines) {
+      txSpecs.push({
+        ...tax,
+        es_fijo: true,
+        es_necesario: true,
+        category_id: null,
+      });
+    }
+  }
+
+  const createdPlans: InstallmentPlan[] = [];
+  const createdInstallments: Installment[] = [];
+  const createdTransactions: Transaction[] = [];
+
+  // 1. Bulk insert de planes en cuotas y sus cuotas generadas
+  if (planSpecs.length > 0 && cardId) {
+    const planRows = planSpecs.map(({ line, cantidadCuotas, fechaCompra }) => {
+      const montoCuota = Math.max(0.01, Number(line.monto) || 0.01);
+      return {
+        workspace_id: input.workspaceId,
+        card_id: cardId,
+        paid_by_user_id: user.id,
+        descripcion: String(line.descripcion || "Compra en cuotas").trim(),
+        monto_total: Number((montoCuota * cantidadCuotas).toFixed(2)),
+        moneda: line.moneda === "USD" ? "USD" : "ARS",
+        cantidad_cuotas: cantidadCuotas,
+        fecha_compra: fechaCompra,
+        es_fijo: Boolean(line.es_fijo),
+        es_necesario: Boolean(line.es_necesario),
+        category_id: sanitizeUuid(line.category_id),
+        origen_fondos: isShared ? "BOLSILLO_PERSONAL" : null,
+        modo_reintegro: isShared ? "DESDE_POZO" : "NO_APLICA",
+        estado_reintegro: isShared ? "PENDIENTE" : "NO_APLICA",
+      };
+    });
+
+    const { data: insertedPlansData, error: plansErr } = await supabase
+      .from("installment_plans")
+      .insert(planRows)
+      .select("*");
+
+    if (plansErr || !insertedPlansData) {
+      return {
+        ok: false as const,
+        error: plansErr?.message ?? "Error importando compras en cuotas.",
+      };
+    }
+
+    const insertedPlans = insertedPlansData as InstallmentPlan[];
+    createdPlans.push(...insertedPlans);
+
+    const installmentsToInsert: Array<{
+      plan_id: string;
+      numero_cuota: number;
+      monto_cuota: number;
+      periodo_resumen: string;
+      estado: "PAGADA" | "PENDIENTE";
+      fx_rate_snapshot: number | null;
+      paid_at: string | null;
+    }> = [];
+
+    insertedPlans.forEach((plan, idx) => {
+      const spec = planSpecs[idx];
+      if (!spec) return;
+      const sealedRate = getLatestExchangeRate(rates, refRateType, spec.fechaCompra);
+      const generated = generateInstallments(plan, spec.firstPeriod);
+      for (const inst of generated) {
+        const isPriorPaid = inst.periodo_resumen < input.period;
+        installmentsToInsert.push({
+          plan_id: plan.id,
+          numero_cuota: inst.numero_cuota,
+          monto_cuota: inst.monto_cuota,
+          periodo_resumen: inst.periodo_resumen,
+          estado: isPriorPaid ? "PAGADA" : "PENDIENTE",
+          fx_rate_snapshot: isPriorPaid ? sealedRate : null,
+          paid_at: isPriorPaid ? `${inst.periodo_resumen}-28T12:00:00Z` : null,
+        });
+      }
+    });
+
+    for (const batch of chunkArray(installmentsToInsert, 500)) {
+      const { data: insertedInstsData, error: instErr } = await supabase
+        .from("installments")
+        .insert(batch)
+        .select("*");
+      if (instErr) {
+        return {
+          ok: false as const,
+          error: `Error generando cuotas: ${instErr.message}`,
+        };
+      }
+      if (insertedInstsData) {
+        createdInstallments.push(...(insertedInstsData as Installment[]));
+      }
+    }
+  }
+
+  // 2. Bulk insert de movimientos comunes (1 pago / cuenta bancaria)
+  if (txSpecs.length > 0) {
+    const txRows = txSpecs.map((line) => {
+      const fecha = sanitizeIsoDate(line.fecha, fallbackDate);
+      const fxRate = getLatestExchangeRate(rates, refRateType, fecha);
+      const tipo = line.tipo === "INGRESO" || line.tipo === "AHORRO" ? line.tipo : "EGRESO";
+      const origen = isShared ? "BOLSILLO_PERSONAL" : null;
+      const modo = isShared
+        ? tipo === "EGRESO"
+          ? "DESDE_POZO"
+          : "NO_APLICA"
+        : "NO_APLICA";
+      const estadoReintegro =
+        isShared && tipo === "EGRESO" ? "PENDIENTE" : "NO_APLICA";
+
+      return {
+        workspace_id: input.workspaceId,
+        created_by_user_id: user.id,
+        paid_by_user_id: user.id,
+        tipo,
+        descripcion: String(line.descripcion || "Movimiento importado").trim(),
+        monto: Math.max(0.01, Number(line.monto) || 0.01),
+        moneda: line.moneda === "USD" ? "USD" : "ARS",
+        fx_rate_snapshot: fxRate,
+        es_fijo: Boolean(line.es_fijo),
+        es_necesario: Boolean(line.es_necesario),
+        category_id: sanitizeUuid(line.category_id),
+        metodo_pago: line.metodo_pago ?? (cardId ? "CREDITO" : "TRANSFERENCIA"),
+        fecha,
+        periodo_presupuestario: input.period,
+        estado: "CONFIRMADO" as const,
+        origen_fondos: origen,
+        modo_reintegro: modo,
+        estado_reintegro: estadoReintegro,
+      };
+    });
+
+    for (const batch of chunkArray(txRows, 500)) {
+      const { data: insertedTxsData, error: txErr } = await supabase
+        .from("transactions")
+        .insert(batch)
+        .select("*");
+      if (txErr) {
+        return {
+          ok: false as const,
+          error: `Error importando movimientos: ${txErr.message}`,
+        };
+      }
+      if (insertedTxsData) {
+        createdTransactions.push(...(insertedTxsData as Transaction[]));
+      }
+    }
+  }
+
+  // 3. Upsert único de card_statement_overrides (fechas e impuestos netos)
+  const existingOverride = (overrideData ?? null) as CardStatementOverride | null;
+  const netTaxDeltaArs = cardId
+    ? taxLines.reduce(
+        (acc, t) =>
+          acc +
+          (t.tipo === "INGRESO" ? -1 : 1) *
+            toArs(Math.max(0, Number(t.monto) || 0), t.moneda === "USD" ? "USD" : "ARS", latestFx),
+        0
+      )
+    : 0;
+
+  let savedOverride: CardStatementOverride | null = existingOverride;
+  if (cardId && (taxLines.length > 0 || closingDate || dueDate)) {
+    const nextImpuestos = Math.max(
+      0,
+      Math.round((existingOverride?.impuestos_resumen_ars ?? 0) + netTaxDeltaArs)
+    );
+    const { data: upsertedOv, error: ovErr } = await supabase
+      .from("card_statement_overrides")
+      .upsert(
+        {
+          workspace_id: input.workspaceId,
+          card_id: cardId,
+          periodo: input.period,
+          fecha_cierre_real:
+            closingDate ?? existingOverride?.fecha_cierre_real ?? null,
+          fecha_vencimiento_real:
+            dueDate ?? existingOverride?.fecha_vencimiento_real ?? null,
+          impuestos_resumen_ars: nextImpuestos,
+        },
+        { onConflict: "card_id,periodo" }
+      )
+      .select("*")
+      .single();
+
+    if (ovErr) {
+      return {
+        ok: false as const,
+        error: `Error guardando impuestos del resumen: ${ovErr.message}`,
+      };
+    }
+    savedOverride = (upsertedOv ?? null) as CardStatementOverride | null;
+  }
+
+  // 4. Alerta 80% evitables en Telegram: 1 sola evaluación al final si aplica
+  const hasEvitableExpense =
+    createdTransactions.some((t) => t.tipo === "EGRESO" && !t.es_necesario) ||
+    createdPlans.some((p) => !p.es_necesario);
+
+  if (hasEvitableExpense) {
+    let chatId = workspace.telegram_chat_id;
+    if (!chatId) {
+      const { data: prof } = await supabase
+        .from("profiles")
+        .select("telegram_chat_id")
+        .eq("id", user.id)
+        .single();
+      chatId = prof?.telegram_chat_id ?? null;
+    }
+
+    if (chatId) {
+      const [{ data: txs }, { data: plans }, { data: insts }, { data: cards }] =
+        await Promise.all([
+          supabase.from("transactions").select("*").eq("workspace_id", workspace.id),
+          supabase.from("installment_plans").select("*").eq("workspace_id", workspace.id),
+          supabase.from("installments").select("*").eq("periodo_resumen", input.period),
+          supabase.from("credit_cards").select("*").eq("workspace_id", workspace.id),
+        ]);
+
+      const summary = calculateUnifiedBudget({
+        workspace,
+        transactions: (txs ?? []) as Transaction[],
+        plans: (plans ?? []) as InstallmentPlan[],
+        installments: (insts ?? []) as Installment[],
+        cards: (cards ?? []) as CreditCard[],
+        period: input.period,
+        displayCurrency: workspace.moneda_principal,
+        currentFxRate: latestFx,
+      });
+
+      if (summary.alertaEvitables80) {
+        const pct = Math.round(
+          (summary.evitablesGastado / Math.max(1, summary.evitablesTope)) * 100
+        );
+        await sendTelegramMessage({
+          chatId,
+          text: `⚠️ *Alerta Presupuesto (${workspace.nombre})*\nLos gastos evitables de *${input.period}* alcanzaron el *${pct}%* del tope (${formatMoney(summary.evitablesGastado, workspace.moneda_principal)} / ${formatMoney(summary.evitablesTope, workspace.moneda_principal)}).`,
+        });
+      }
+    }
+  }
+
+  revalidatePath("/");
+  return {
+    ok: true as const,
+    transactions: createdTransactions,
+    plans: createdPlans,
+    installments: createdInstallments,
+    cardStatementOverride: savedOverride,
+    importedCount:
+      createdPlans.length + createdTransactions.length,
+    taxAddedArs: cardId ? Math.round(netTaxDeltaArs) : 0,
+  };
 }
 
 export async function reloadCloudDataAction() {

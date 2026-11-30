@@ -49,6 +49,7 @@ import {
   buildSampleStatementForPeriod,
   parseAndReconcileStatement,
   reconcileParsedPdfEntries,
+  reconcileTaxLines,
 } from "../src/lib/finance/statement-reconciler";
 import { parseTelegramMessageText } from "../src/lib/telegram/parser";
 import { addMonthsToPeriod, getCurrentPeriod } from "../src/lib/utils";
@@ -1742,4 +1743,245 @@ test("Helpers MFA 2FA normalizan SVG QR con #, sanitizan código TOTP y evalúan
   );
 
   assert.match(translateMfaError("Invalid TOTP code entered"), /Código incorrecto/i);
+});
+
+test("Conciliador detecta impuestos ya cargados (tarjeta sumada, duplicado previo, subconjunto y cuenta sin tarjeta) y sanea categoría INGRESO", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const targetPeriod = "2026-12";
+  const cardId = "card-visa-santander";
+
+  const parsedTaxes = {
+    accountHolder: null,
+    statementPeriod: targetPeriod,
+    closingDate: "2026-11-26",
+    dueDate: "2026-12-04",
+    nextClosingDate: null,
+    nextDueDate: null,
+    declaredTotalArs: null,
+    declaredTotalUsd: null,
+    format: "SANTANDER_VISA_EXCEL" as const,
+    formatLabel: "Santander Último resumen",
+    entries: [
+      {
+        fecha: "2026-11-26",
+        descripcion: "Impuesto de sellos $",
+        monto: 29795.59,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "TAX_FEE" as const,
+      },
+      {
+        fecha: "2026-11-26",
+        descripcion: "Iva rg 4240 21%",
+        monto: 1459.39,
+        moneda: "ARS" as const,
+        tipo: "EGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "TAX_FEE" as const,
+      },
+      {
+        fecha: "2026-11-26",
+        descripcion: "Cr.rg 5617 30% m",
+        monto: 5481.81,
+        moneda: "ARS" as const,
+        tipo: "INGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "TAX_CREDIT" as const,
+      },
+      {
+        fecha: "2026-11-25",
+        descripcion: "Reintegro promo",
+        monto: 5000,
+        moneda: "ARS" as const,
+        tipo: "INGRESO" as const,
+        metodo_pago: "CREDITO" as const,
+        entryKind: "MOVEMENT" as const,
+      },
+    ],
+  };
+
+  // Net = 29795.59 + 1459.39 - 5481.81 = 25773.17 -> round = 25773
+  const exactMatch = reconcileParsedPdfEntries({
+    parsed: parsedTaxes,
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    cardId,
+    existingTransactions: [],
+    existingInstallments: [],
+    existingPlans: [],
+    existingCardStatementOverrides: [
+      {
+        id: "ov-1",
+        workspace_id: wsPersonal.id,
+        card_id: cardId,
+        periodo: targetPeriod,
+        fecha_cierre_real: "2026-11-26",
+        fecha_vencimiento_real: "2026-12-04",
+        impuestos_resumen_ars: 25773,
+      },
+    ],
+    categories: [
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        workspace_id: wsPersonal.id,
+        nombre: "Supermercado",
+        icono: "cart",
+        color: "#10b981",
+        es_fijo_default: false,
+        es_necesario_default: true,
+      },
+    ],
+    rules: [],
+    currentFxRate: 1480,
+  });
+
+  const exactTaxLines = exactMatch.filter((l) => l.status === "TAX_FEE");
+  assert.equal(exactTaxLines.length, 3);
+  assert.ok(exactTaxLines.every((t) => t.includeTaxInCardOverride === false));
+  assert.ok(exactTaxLines.every((t) => t.taxAlreadyImputed === true));
+
+  // Categoría INGRESO no debe emitir literal "cat-sueldo" si los IDs son UUIDs reales
+  const ingresoLine = exactMatch.find((l) => l.descripcion === "Reintegro promo");
+  assert.equal(ingresoLine?.category_id, null);
+
+  // Caso duplicado previo (existing > net del resumen) -> también todos destildados
+  const overLoaded = reconcileParsedPdfEntries({
+    parsed: parsedTaxes,
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    cardId,
+    existingTransactions: [],
+    existingCardStatementOverrides: [
+      {
+        id: "ov-1",
+        workspace_id: wsPersonal.id,
+        card_id: cardId,
+        periodo: targetPeriod,
+        fecha_cierre_real: null,
+        fecha_vencimiento_real: null,
+        impuestos_resumen_ars: 51546,
+      },
+    ],
+    rules: [],
+    currentFxRate: 1480,
+  });
+  const overTaxLines = overLoaded.filter((l) => l.status === "TAX_FEE");
+  assert.ok(overTaxLines.every((t) => !t.includeTaxInCardOverride && t.taxAlreadyImputed));
+
+  // Match parcial por subconjunto: ya cargado IVA 1459, resumen tiene Sellos 29795.59 + IVA 1459.39
+  const twoTaxParsed = {
+    ...parsedTaxes,
+    entries: parsedTaxes.entries.slice(0, 2),
+  };
+  const subsetMatch = reconcileParsedPdfEntries({
+    parsed: twoTaxParsed,
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    cardId,
+    existingTransactions: [],
+    existingCardStatementOverrides: [
+      {
+        id: "ov-2",
+        workspace_id: wsPersonal.id,
+        card_id: cardId,
+        periodo: targetPeriod,
+        fecha_cierre_real: null,
+        fecha_vencimiento_real: null,
+        impuestos_resumen_ars: 1459,
+      },
+    ],
+    rules: [],
+    currentFxRate: 1480,
+  });
+  assert.equal(subsetMatch[0].includeTaxInCardOverride, true);
+  assert.equal(subsetMatch[0].taxAlreadyImputed, false);
+  assert.equal(subsetMatch[1].includeTaxInCardOverride, false);
+  assert.equal(subsetMatch[1].taxAlreadyImputed, true);
+
+  // Cambiar cardId con reconcileTaxLines preserva category_id editada por el usuario en NEW
+  const manualEditedLines = parseAndReconcileStatement({
+    rawText: "05/12/2026;Farmacity;$32.400\n15/12/2026;Impuesto de Sellos;$6.850",
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    cardId: null,
+    defaultPaymentMethod: "CREDITO",
+    existingTransactions: [],
+    rules: [],
+    currentFxRate: 1480,
+  }).map((l) =>
+    l.status === "NEW" ? { ...l, category_id: "00000000-0000-4000-8000-000000000099" } : l
+  );
+
+  const switchedToCardWithTax = reconcileTaxLines({
+    lines: manualEditedLines,
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    cardId,
+    existingCardStatementOverrides: [
+      {
+        id: "ov-3",
+        workspace_id: wsPersonal.id,
+        card_id: cardId,
+        periodo: targetPeriod,
+        fecha_cierre_real: null,
+        fecha_vencimiento_real: null,
+        impuestos_resumen_ars: 6850,
+      },
+    ],
+    existingTransactions: [],
+    currentFxRate: 1480,
+  });
+  assert.equal(
+    switchedToCardWithTax.find((l) => l.status === "NEW")?.category_id,
+    "00000000-0000-4000-8000-000000000099"
+  );
+  assert.equal(
+    switchedToCardWithTax.find((l) => l.status === "TAX_FEE")?.includeTaxInCardOverride,
+    false
+  );
+  assert.equal(
+    switchedToCardWithTax.find((l) => l.status === "TAX_FEE")?.taxAlreadyImputed,
+    true
+  );
+
+  // Sin tarjeta (cuenta bancaria / sueltos): matchea TAX_FEE contra existingTransactions
+  const bankTaxReconcile = parseAndReconcileStatement({
+    rawText: "15/12/2026;Impuesto de Sellos;$6.850",
+    workspaceId: wsPersonal.id,
+    targetPeriod,
+    cardId: null,
+    defaultPaymentMethod: "TRANSFERENCIA",
+    existingTransactions: [
+      {
+        id: "tx-tax-1",
+        workspace_id: wsPersonal.id,
+        created_by_user_id: "u1",
+        paid_by_user_id: "u1",
+        tipo: "EGRESO",
+        descripcion: "Impuesto de Sellos",
+        monto: 6850,
+        moneda: "ARS",
+        fx_rate_snapshot: 1480,
+        es_fijo: true,
+        es_necesario: true,
+        category_id: null,
+        metodo_pago: "TRANSFERENCIA",
+        fecha: "2026-12-15",
+        periodo_presupuestario: targetPeriod,
+        estado: "CONFIRMADO",
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+        linked_transaction_id: null,
+      },
+    ],
+    rules: [],
+    currentFxRate: 1480,
+  });
+  assert.equal(bankTaxReconcile[0].status, "TAX_FEE");
+  assert.equal(bankTaxReconcile[0].includeTaxInCardOverride, false);
+  assert.equal(bankTaxReconcile[0].taxAlreadyImputed, true);
+  assert.equal(bankTaxReconcile[0].matchedTransactionId, "tx-tax-1");
 });

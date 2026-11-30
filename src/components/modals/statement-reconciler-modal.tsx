@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Columns3,
@@ -21,6 +21,7 @@ import {
   buildSampleStatementForPeriod,
   parseAndReconcileStatement,
   reconcileParsedPdfEntries,
+  reconcileTaxLines,
   type ReconciledStatementLine,
   type ReconcileStatus,
 } from "@/lib/finance/statement-reconciler";
@@ -64,9 +65,31 @@ export function StatementReconcilerModal() {
 
   const [lines, setLines] = useState<ReconciledStatementLine[]>([]);
   const [loadingPdf, setLoadingPdf] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const importingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [showAvoided, setShowAvoided] = useState(true);
+
+  const effectiveCardId =
+    sourceType === "CREDIT_CARD" && cardId ? cardId : null;
+
+  const existingCardOverride = useMemo(() => {
+    if (!effectiveCardId) return null;
+    return (
+      state.cardStatementOverrides.find(
+        (o) =>
+          o.workspace_id === activeWorkspace.id &&
+          o.card_id === effectiveCardId &&
+          o.periodo === targetPeriod
+      ) ?? null
+    );
+  }, [
+    effectiveCardId,
+    state.cardStatementOverrides,
+    activeWorkspace.id,
+    targetPeriod,
+  ]);
 
   useEffect(() => {
     if (reconcileModalOpen) {
@@ -74,6 +97,8 @@ export function StatementReconcilerModal() {
       setTargetPeriod(selectedPeriod);
       setFeedback(null);
       setErrorMsg(null);
+      setImporting(false);
+      importingRef.current = false;
     }
   }, [reconcileModalOpen, reconcileInitialSource, selectedPeriod]);
 
@@ -87,21 +112,50 @@ export function StatementReconcilerModal() {
     parsed: ParsedPdfStatementResult,
     nextYields: boolean,
     nextTolls: boolean,
-    periodToUse: string
+    periodToUse: string,
+    effectiveCardIdOverride?: string | null
   ) => {
+    const resolvedCardIdForMatch =
+      effectiveCardIdOverride !== undefined
+        ? effectiveCardIdOverride
+        : effectiveCardId;
+
     const reconciled = reconcileParsedPdfEntries({
       parsed,
       workspaceId: activeWorkspace.id,
       targetPeriod: periodToUse,
+      cardId: resolvedCardIdForMatch,
       existingTransactions: state.transactions,
       existingInstallments: state.installments,
       existingPlans: state.installmentPlans,
+      existingCardStatementOverrides: state.cardStatementOverrides,
+      categories: state.categories,
       rules: state.keywordRules,
       currentFxRate,
       consolidateYields: nextYields,
       consolidateTolls: nextTolls,
     });
     setLines(reconciled);
+  };
+
+  const reapplyTaxesForTarget = (
+    nextSourceType: "CREDIT_CARD" | "MERCADO_PAGO",
+    nextCardId: string,
+    nextPeriod: string
+  ) => {
+    setLines((prev) => {
+      if (prev.length === 0) return prev;
+      return reconcileTaxLines({
+        lines: prev,
+        workspaceId: activeWorkspace.id,
+        targetPeriod: nextPeriod,
+        cardId:
+          nextSourceType === "CREDIT_CARD" && nextCardId ? nextCardId : null,
+        existingCardStatementOverrides: state.cardStatementOverrides,
+        existingTransactions: state.transactions,
+        currentFxRate,
+      });
+    });
   };
 
   const applyParsedPdfResult = (
@@ -127,18 +181,34 @@ export function StatementReconcilerModal() {
     const periodToUse = targetPeriod || selectedPeriod;
 
     // Preseleccionar tarjeta coincidente por nombre si existe
+    let resolvedCardId = cardId;
     if (
       parsed.format === "SANTANDER_VISA" ||
       parsed.format === "SANTANDER_VISA_EXCEL"
     ) {
       const matchCard = wsCards.find((c) => /visa|santander/i.test(c.nombre));
-      if (matchCard) setCardId(matchCard.id);
+      if (matchCard) {
+        resolvedCardId = matchCard.id;
+        setCardId(matchCard.id);
+      }
     } else if (parsed.format === "MP_CREDIT_CARD") {
       const matchCard = wsCards.find((c) => /mercado/i.test(c.nombre));
-      if (matchCard) setCardId(matchCard.id);
+      if (matchCard) {
+        resolvedCardId = matchCard.id;
+        setCardId(matchCard.id);
+      }
     }
 
-    rebuildFromParsedPdf(parsed, consolidateYields, consolidateTolls, periodToUse);
+    const effectiveForParsed =
+      nextSource === "CREDIT_CARD" && resolvedCardId ? resolvedCardId : null;
+
+    rebuildFromParsedPdf(
+      parsed,
+      consolidateYields,
+      consolidateTolls,
+      periodToUse,
+      effectiveForParsed
+    );
   };
 
   const handleApplyManualMapping = () => {
@@ -155,16 +225,25 @@ export function StatementReconcilerModal() {
       formatLabel: parsedPdf.formatLabel,
     });
     setParsedPdf(remapped);
-    setSourceType(
-      columnMapping.sourceKind === "BANK_ACCOUNT" ? "MERCADO_PAGO" : "CREDIT_CARD"
+    const nextSource =
+      columnMapping.sourceKind === "BANK_ACCOUNT" ? "MERCADO_PAGO" : "CREDIT_CARD";
+    setSourceType(nextSource);
+    const nextEffectiveCardId =
+      nextSource === "CREDIT_CARD" && cardId ? cardId : null;
+    rebuildFromParsedPdf(
+      remapped,
+      consolidateYields,
+      consolidateTolls,
+      targetPeriod,
+      nextEffectiveCardId
     );
-    rebuildFromParsedPdf(remapped, consolidateYields, consolidateTolls, targetPeriod);
     if (!remapped.needsColumnMapping) {
       setShowColumnMapper(false);
     }
   };
 
   const handleFileUpload = async (file: File) => {
+    if (importingRef.current) return;
     setErrorMsg(null);
     setFeedback(null);
     setLoadingPdf(true);
@@ -204,10 +283,12 @@ export function StatementReconcilerModal() {
       rawText: src,
       workspaceId: activeWorkspace.id,
       targetPeriod,
+      cardId: effectiveCardId,
       defaultPaymentMethod: defaultMethod,
       existingTransactions: state.transactions,
       existingInstallments: state.installments,
       existingPlans: state.installmentPlans,
+      existingCardStatementOverrides: state.cardStatementOverrides,
       rules: state.keywordRules,
       currentFxRate,
     });
@@ -223,29 +304,60 @@ export function StatementReconcilerModal() {
   const matchedLines = lines.filter((l) => l.status === "MATCHED");
   const newLines = lines.filter((l) => l.status === "NEW");
   const taxLines = lines.filter((l) => l.status === "TAX_FEE");
+  const selectedTaxLines = taxLines.filter((t) => t.includeTaxInCardOverride);
+  const allTaxesAlreadyImputed =
+    taxLines.length > 0 &&
+    taxLines.every((t) => t.taxAlreadyImputed) &&
+    selectedTaxLines.length === 0;
   const avoidedLines = lines.filter(
     (l) => l.status === "SELF_TRANSFER" || l.status === "CARD_PAYMENT"
   );
   const ignoredLines = lines.filter((l) => l.status === "IGNORED");
 
   const handleConfirm = async () => {
-    const res = await importReconciledStatementItems({
-      cardId: sourceType === "CREDIT_CARD" && cardId ? cardId : undefined,
-      period: targetPeriod,
-      closingDate: parsedPdf?.closingDate ?? null,
-      dueDate: parsedPdf?.dueDate ?? null,
-      newLines,
-      taxLines,
-    });
-    setFeedback(
-      `Se importaron ${res.importedCount} movimiento(s) en ${formatPeriodLong(targetPeriod)}` +
-        (res.taxAddedArs > 0
-          ? ` y se imputaron ${formatMoney(res.taxAddedArs, "ARS")} netos de impuestos/sellos.`
-          : ".")
-    );
-    setLines([]);
-    setParsedPdf(null);
-    setRawText("");
+    if (importingRef.current) return;
+    if (newLines.length === 0 && selectedTaxLines.length === 0) return;
+
+    importingRef.current = true;
+    setImporting(true);
+    setErrorMsg(null);
+    setFeedback(null);
+
+    try {
+      const res = await importReconciledStatementItems({
+        cardId: sourceType === "CREDIT_CARD" && cardId ? cardId : undefined,
+        period: targetPeriod,
+        closingDate: parsedPdf?.closingDate ?? null,
+        dueDate: parsedPdf?.dueDate ?? null,
+        newLines,
+        taxLines,
+      });
+
+      if (!res.ok) {
+        setErrorMsg(
+          res.error ??
+            "No se pudieron guardar los movimientos. Tus cambios siguen acá, podés reintentar."
+        );
+        return;
+      }
+
+      setFeedback(
+        `Se importaron ${res.importedCount} movimiento(s) en ${formatPeriodLong(targetPeriod)}` +
+          (res.taxAddedArs > 0
+            ? ` y se imputaron ${formatMoney(res.taxAddedArs, "ARS")} netos de impuestos/sellos.`
+            : ".")
+      );
+      setLines([]);
+      setParsedPdf(null);
+      setRawText("");
+    } catch {
+      setErrorMsg(
+        "Error de red al guardar los movimientos. Tus cambios siguen acá, podés reintentar."
+      );
+    } finally {
+      importingRef.current = false;
+      setImporting(false);
+    }
   };
 
   const hasYieldEntries =
@@ -256,7 +368,10 @@ export function StatementReconcilerModal() {
   return (
     <Modal
       open={reconcileModalOpen}
-      onClose={closeReconcileModal}
+      onClose={() => {
+        if (!importingRef.current) closeReconcileModal();
+      }}
+      preventClose={importing}
       title="Mesa de conciliación de resumen (PDF / Excel / CSV)"
       subtitle="Subí un resumen cerrado, últimos consumos en curso o movimientos de cuenta de cualquier banco para conciliar sin duplicados"
       maxWidthClass="sm:max-w-4xl"
@@ -283,11 +398,18 @@ export function StatementReconcilerModal() {
               </div>
             </div>
 
-            <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400">
+            <label
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#111318] px-4 py-2.5 text-xs font-semibold text-white transition dark:bg-emerald-500 dark:text-[#0a0d12] ${
+                importing || loadingPdf
+                  ? "cursor-not-allowed opacity-50"
+                  : "cursor-pointer hover:bg-[#252a34] dark:hover:bg-emerald-400"
+              }`}
+            >
               <FileUp className="h-4 w-4" />
               Elegir PDF / Excel / CSV
               <input
                 type="file"
+                disabled={importing || loadingPdf}
                 accept=".pdf,.xlsx,.xls,.xlsm,.csv,.tsv,.txt"
                 className="sr-only"
                 onChange={(e) => {
@@ -302,8 +424,9 @@ export function StatementReconcilerModal() {
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[#e2dfd6] pt-3 dark:border-[#2a3446]">
             <button
               type="button"
+              disabled={importing}
               onClick={() => setShowTextArea(!showTextArea)}
-              className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+              className="text-[11px] font-semibold text-indigo-700 hover:underline disabled:opacity-50 dark:text-indigo-400"
             >
               {showTextArea ? "Ocultar texto manual" : "Pegar texto / CSV manual"}
             </button>
@@ -318,9 +441,12 @@ export function StatementReconcilerModal() {
             </label>
             <select
               value={sourceType}
-              onChange={(e) =>
-                setSourceType(e.target.value as "CREDIT_CARD" | "MERCADO_PAGO")
-              }
+              disabled={importing}
+              onChange={(e) => {
+                const nextSource = e.target.value as "CREDIT_CARD" | "MERCADO_PAGO";
+                setSourceType(nextSource);
+                reapplyTaxesForTarget(nextSource, cardId, targetPeriod);
+              }}
               className={inputClass}
             >
               <option value="CREDIT_CARD">Tarjeta de Crédito</option>
@@ -335,7 +461,12 @@ export function StatementReconcilerModal() {
               </label>
               <select
                 value={cardId}
-                onChange={(e) => setCardId(e.target.value)}
+                disabled={importing}
+                onChange={(e) => {
+                  const nextCardId = e.target.value;
+                  setCardId(nextCardId);
+                  reapplyTaxesForTarget(sourceType, nextCardId, targetPeriod);
+                }}
                 className={inputClass}
               >
                 <option value="">Cargar como movimientos sueltos</option>
@@ -355,6 +486,7 @@ export function StatementReconcilerModal() {
             <input
               type="month"
               value={targetPeriod}
+              disabled={importing}
               onChange={(e) => {
                 const nextP = e.target.value;
                 setTargetPeriod(nextP);
@@ -365,6 +497,8 @@ export function StatementReconcilerModal() {
                     consolidateTolls,
                     nextP
                   );
+                } else {
+                  reapplyTaxesForTarget(sourceType, cardId, nextP);
                 }
               }}
               className={`${inputClass} font-mono-num`}
@@ -373,6 +507,7 @@ export function StatementReconcilerModal() {
               parsedPdf.statementPeriod !== targetPeriod && (
                 <button
                   type="button"
+                  disabled={importing}
                   onClick={() => {
                     const suggested = parsedPdf.statementPeriod!;
                     setTargetPeriod(suggested);
@@ -383,7 +518,7 @@ export function StatementReconcilerModal() {
                       suggested
                     );
                   }}
-                  className="mt-1 text-left text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                  className="mt-1 text-left text-[11px] font-semibold text-indigo-700 hover:underline disabled:opacity-50 dark:text-indigo-400"
                 >
                   {parsedPdf.dueDate
                     ? `El vencimiento cae en ${formatPeriodLong(parsedPdf.statementPeriod)} → Cambiar a ese mes`
@@ -414,6 +549,7 @@ export function StatementReconcilerModal() {
             </div>
             <textarea
               rows={3}
+              disabled={importing}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder={`05/11/2026;Farmacity;$32.400`}
@@ -422,7 +558,7 @@ export function StatementReconcilerModal() {
             <div className="flex justify-end">
               <button
                 type="button"
-                disabled={!rawText.trim()}
+                disabled={importing || !rawText.trim()}
                 onClick={() => analyzeRawText()}
                 className="rounded-xl bg-[#111318] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50 dark:bg-emerald-500 dark:text-[#0a0d12]"
               >
@@ -689,8 +825,9 @@ export function StatementReconcilerModal() {
                       </div>
                       <button
                         type="button"
+                        disabled={importing}
                         onClick={() => updateLine(line.id, { status: "NEW" })}
-                        className="rounded-lg border border-[#e2dfd6] px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:text-[#d1d5db]"
+                        className="rounded-lg border border-[#e2dfd6] px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] disabled:opacity-50 dark:border-[#2a3446] dark:text-[#d1d5db]"
                       >
                         No es el mismo → Pasar a Nuevos
                       </button>
@@ -733,11 +870,12 @@ export function StatementReconcilerModal() {
                           )}
                           <input
                             type="text"
+                            disabled={importing}
                             value={line.descripcion}
                             onChange={(e) =>
                               updateLine(line.id, { descripcion: e.target.value })
                             }
-                            className="min-w-[160px] flex-1 bg-transparent font-semibold text-[#111318] focus:outline-none dark:text-[#f3f4f6]"
+                            className="min-w-[160px] flex-1 bg-transparent font-semibold text-[#111318] focus:outline-none disabled:opacity-70 dark:text-[#f3f4f6]"
                           />
                         </div>
                         <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88]">
@@ -748,13 +886,14 @@ export function StatementReconcilerModal() {
 
                       <div className="flex flex-wrap items-center gap-1.5">
                         <select
+                          disabled={importing}
                           value={line.category_id ?? ""}
                           onChange={(e) =>
                             updateLine(line.id, {
                               category_id: e.target.value || null,
                             })
                           }
-                          className="rounded-lg border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1 text-[11px] dark:border-[#2a3446] dark:bg-[#171d29]"
+                          className="rounded-lg border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1 text-[11px] disabled:opacity-60 dark:border-[#2a3446] dark:bg-[#171d29]"
                         >
                           <option value="">General</option>
                           {state.categories.map((c) => (
@@ -769,27 +908,30 @@ export function StatementReconcilerModal() {
                             compact
                             esFijo={line.es_fijo}
                             esNecesario={line.es_necesario}
-                            onToggleFijo={() =>
+                            onToggleFijo={() => {
+                              if (importing) return;
                               updateLine(line.id, {
                                 es_fijo: !line.es_fijo,
-                              })
-                            }
-                            onToggleNecesario={() =>
+                              });
+                            }}
+                            onToggleNecesario={() => {
+                              if (importing) return;
                               updateLine(line.id, {
                                 es_necesario: !line.es_necesario,
-                              })
-                            }
+                              });
+                            }}
                           />
                         )}
 
                         <button
                           type="button"
+                          disabled={importing}
                           onClick={() =>
                             updateLine(line.id, {
                               status: "IGNORED" as ReconcileStatus,
                             })
                           }
-                          className="rounded-lg border border-[#e2dfd6] px-2 py-1 text-[11px] text-[#747b88] hover:text-rose-600 dark:border-[#2a3446]"
+                          className="rounded-lg border border-[#e2dfd6] px-2 py-1 text-[11px] text-[#747b88] hover:text-rose-600 disabled:opacity-50 dark:border-[#2a3446]"
                         >
                           Ignorar
                         </button>
@@ -802,47 +944,96 @@ export function StatementReconcilerModal() {
 
             {/* 3. IMPUESTOS, SELLOS Y DEVOLUCIONES */}
             {taxLines.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-800/60 dark:bg-amber-950/20">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-bold text-amber-950 dark:text-amber-200">
+              <div
+                className={
+                  allTaxesAlreadyImputed
+                    ? "rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 dark:border-emerald-800/60 dark:bg-emerald-950/20"
+                    : "rounded-xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-800/60 dark:bg-amber-950/20"
+                }
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={
+                      allTaxesAlreadyImputed
+                        ? "text-xs font-bold text-emerald-900 dark:text-emerald-300"
+                        : "text-xs font-bold text-amber-950 dark:text-amber-200"
+                    }
+                  >
                     Impuestos, sellos y devoluciones ({taxLines.length})
                   </span>
-                  <Badge variant="warning">
-                    {sourceType === "CREDIT_CARD" && cardId
-                      ? "Se integra al resumen de la tarjeta"
-                      : "Se carga como movimiento"}
-                  </Badge>
+                  {allTaxesAlreadyImputed ? (
+                    <Badge variant="success">
+                      {effectiveCardId && existingCardOverride
+                        ? `Ya cargados (${formatMoney(existingCardOverride.impuestos_resumen_ars, "ARS")})`
+                        : "Ya registrados — no se duplicarán"}
+                    </Badge>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {effectiveCardId &&
+                        existingCardOverride &&
+                        existingCardOverride.impuestos_resumen_ars > 0 && (
+                          <Badge variant="warning">
+                            Ya hay{" "}
+                            {formatMoney(
+                              existingCardOverride.impuestos_resumen_ars,
+                              "ARS"
+                            )}{" "}
+                            cargados
+                          </Badge>
+                        )}
+                      <Badge variant="warning">
+                        {effectiveCardId
+                          ? "Se integra al resumen de la tarjeta"
+                          : "Se carga como movimiento"}
+                      </Badge>
+                    </div>
+                  )}
                 </div>
                 <div className="max-h-40 space-y-1.5 overflow-y-auto">
-                  {taxLines.map((line) => (
-                    <label
-                      key={line.id}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs dark:border-amber-900/50 dark:bg-[#11161f]"
-                    >
-                      <span className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={line.includeTaxInCardOverride}
-                          onChange={(e) =>
-                            updateLine(line.id, {
-                              includeTaxInCardOverride: e.target.checked,
-                            })
-                          }
-                        />
-                        <span className="font-semibold">{line.descripcion}</span>
-                      </span>
-                      <span
-                        className={`font-mono-num font-bold ${
-                          line.tipo === "INGRESO"
-                            ? "text-emerald-700 dark:text-emerald-400"
-                            : "text-amber-900 dark:text-amber-300"
+                  {taxLines.map((line) => {
+                    const isAlreadyLoaded =
+                      Boolean(line.taxAlreadyImputed) &&
+                      !line.includeTaxInCardOverride;
+                    return (
+                      <label
+                        key={line.id}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-xs dark:bg-[#11161f] ${
+                          isAlreadyLoaded
+                            ? "border-emerald-200 opacity-75 dark:border-emerald-900/50"
+                            : "border-amber-200 dark:border-amber-900/50"
                         }`}
                       >
-                        {line.tipo === "INGRESO" ? "-" : ""}
-                        {formatMoney(line.monto, line.moneda)}
-                      </span>
-                    </label>
-                  ))}
+                        <span className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="checkbox"
+                            disabled={importing}
+                            checked={line.includeTaxInCardOverride}
+                            onChange={(e) =>
+                              updateLine(line.id, {
+                                includeTaxInCardOverride: e.target.checked,
+                              })
+                            }
+                          />
+                          <span className="font-semibold">{line.descripcion}</span>
+                          {isAlreadyLoaded && (
+                            <Badge variant="success">Ya cargado</Badge>
+                          )}
+                        </span>
+                        <span
+                          className={`font-mono-num shrink-0 font-bold ${
+                            line.tipo === "INGRESO"
+                              ? "text-emerald-700 dark:text-emerald-400"
+                              : isAlreadyLoaded
+                                ? "text-emerald-800 dark:text-emerald-300"
+                                : "text-amber-900 dark:text-amber-300"
+                          }`}
+                        >
+                          {line.tipo === "INGRESO" ? "-" : ""}
+                          {formatMoney(line.monto, line.moneda)}
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -886,8 +1077,9 @@ export function StatementReconcilerModal() {
                         </div>
                         <button
                           type="button"
+                          disabled={importing}
                           onClick={() => updateLine(line.id, { status: "NEW" })}
-                          className="rounded-lg border border-[#e2dfd6] px-2 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:text-[#d1d5db]"
+                          className="rounded-lg border border-[#e2dfd6] px-2 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] disabled:opacity-50 dark:border-[#2a3446] dark:text-[#d1d5db]"
                         >
                           Incluir como nuevo
                         </button>
@@ -906,13 +1098,30 @@ export function StatementReconcilerModal() {
 
             <button
               type="button"
-              disabled={newLines.length === 0 && taxLines.length === 0}
+              disabled={
+                importing ||
+                (newLines.length === 0 && selectedTaxLines.length === 0)
+              }
+              aria-busy={importing}
               onClick={handleConfirm}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-3 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <CheckCircle2 className="h-4 w-4" />
-              Confirmar e importar {newLines.length} movimiento(s) y{" "}
-              {taxLines.filter((t) => t.includeTaxInCardOverride).length} impuesto(s)
+              {importing ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Importando {newLines.length} movimiento(s)
+                  {selectedTaxLines.length > 0
+                    ? ` y ${selectedTaxLines.length} impuesto(s)`
+                    : ""}
+                  ...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Confirmar e importar {newLines.length} movimiento(s) y{" "}
+                  {selectedTaxLines.length} impuesto(s)
+                </>
+              )}
             </button>
           </div>
         )}

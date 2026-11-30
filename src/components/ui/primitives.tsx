@@ -136,6 +136,7 @@ export function Modal({
   title,
   subtitle,
   maxWidthClass = "sm:max-w-lg",
+  preventClose = false,
   children,
 }: {
   open: boolean;
@@ -143,16 +144,17 @@ export function Modal({
   title: string;
   subtitle?: string;
   maxWidthClass?: string;
+  preventClose?: boolean;
   children: React.ReactNode;
 }) {
   useEffect(() => {
-    if (!open) return;
+    if (!open || preventClose) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  }, [open, preventClose, onClose]);
 
   if (!open) return null;
 
@@ -160,7 +162,7 @@ export function Modal({
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-[#0a0d12]/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!preventClose && e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -186,9 +188,12 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            disabled={preventClose}
+            onClick={() => {
+              if (!preventClose) onClose();
+            }}
             aria-label="Cerrar"
-            className="rounded-lg p-1.5 text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+            className="rounded-lg p-1.5 text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] disabled:cursor-not-allowed disabled:opacity-40 dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
           >
             <X className="h-4 w-4" />
           </button>
