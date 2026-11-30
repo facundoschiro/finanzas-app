@@ -22,8 +22,13 @@ import {
   estimateDaysToFirstDueDate,
   generateInstallments,
   getFutureCardCommitments,
+  getFutureInstallmentReleases,
   suggestFirstStatementPeriod,
 } from "../src/lib/finance/installments";
+import {
+  normalizeCategoryNameKey,
+  parseAndValidateLocalBackup,
+} from "../src/lib/finance/cloud-migration";
 import { parsePdfStatementText } from "../src/lib/finance/pdf-statement-parser";
 import {
   parseCsvTextToRows,
@@ -1530,4 +1535,176 @@ test("Cuota proyectada desde mes previo (10/12 -> 11/12) matchea en el período 
   assert.equal(recDec[0].matchedTransactionId, "plan-super-cuota-11");
   assert.match(recDec[0].matchedDescripcion ?? "", /ya en Nov 26/i);
   assert.equal(recDec[1].status, "NEW");
+});
+
+test("Plata que se libera por fin de cuotas calcula mes de liberación exacto, acumulado y excluye 1 pago", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const wsShared = clean.workspaces.find((w) => w.tipo === "SHARED")!;
+
+  const visa = {
+    id: "card-visa",
+    workspace_id: wsPersonal.id,
+    owner_user_id: "u1",
+    nombre: "Visa Santander",
+    dia_cierre_habitual: 26,
+    dia_vencimiento_habitual: 4,
+  };
+
+  // Plan 1: 12 cuotas, última en 2026-12 -> se libera en 2027-01 ($100.000/mes)
+  const plan1 = {
+    id: "plan-carrefour",
+    workspace_id: wsPersonal.id,
+    card_id: visa.id,
+    paid_by_user_id: "u1",
+    descripcion: "Carrefour Electro",
+    monto_total: 1200000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 12,
+    fecha_compra: "2026-01-10",
+    es_necesario: true,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const insts1 = generateInstallments(plan1, "2026-01");
+
+  // Plan 2: 3 cuotas en USD ($50/mes = $75.000 ARS @ 1500), última en 2027-02 -> se libera en 2027-03
+  const plan2 = {
+    id: "plan-usd-cuotas",
+    workspace_id: wsPersonal.id,
+    card_id: visa.id,
+    paid_by_user_id: "u1",
+    descripcion: "Pasajes USD",
+    monto_total: 150,
+    moneda: "USD" as const,
+    cantidad_cuotas: 3,
+    fecha_compra: "2026-12-05",
+    es_necesario: false,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const insts2 = generateInstallments(plan2, "2026-12");
+
+  // Plan 3: 1 pago en 2026-12 -> NO debe incluirse en liberación de cuotas
+  const planSingle = {
+    id: "plan-single",
+    workspace_id: wsPersonal.id,
+    card_id: visa.id,
+    paid_by_user_id: "u1",
+    descripcion: "Supermercado 1 pago",
+    monto_total: 90000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 1,
+    fecha_compra: "2026-12-02",
+    es_necesario: true,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const instsSingle = generateInstallments(planSingle, "2026-12");
+
+  // Plan 4: ya finalizado en 2026-10 (< startPeriod 2026-12) -> NO debe incluirse
+  const planOld = {
+    id: "plan-old",
+    workspace_id: wsPersonal.id,
+    card_id: visa.id,
+    paid_by_user_id: "u1",
+    descripcion: "Compra vieja",
+    monto_total: 40000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 2,
+    fecha_compra: "2026-09-02",
+    es_necesario: false,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const instsOld = generateInstallments(planOld, "2026-09");
+
+  // Plan 5: otro workspace -> NO debe incluirse
+  const planOtherWs = {
+    ...plan1,
+    id: "plan-other-ws",
+    workspace_id: wsShared.id,
+  };
+  const instsOther = generateInstallments(planOtherWs, "2026-01");
+
+  const releases = getFutureInstallmentReleases({
+    plans: [plan1, plan2, planSingle, planOld, planOtherWs],
+    installments: [...insts1, ...insts2, ...instsSingle, ...instsOld, ...instsOther],
+    cards: [visa],
+    workspaceId: wsPersonal.id,
+    startPeriod: "2026-12",
+    monthsCount: 12,
+    currentFxRate: 1500,
+  });
+
+  assert.equal(releases.length, 12);
+  assert.equal(releases[0].periodo, "2027-01");
+  assert.equal(releases[0].liberadoMesArs, 100000);
+  assert.equal(releases[0].liberadoAcumuladoArs, 100000);
+  assert.equal(releases[0].planesFinalizados.length, 1);
+  assert.equal(releases[0].planesFinalizados[0].descripcion, "Carrefour Electro");
+
+  // Febrero 2027 sin vencimientos nuevos, mantiene acumulado
+  assert.equal(releases[1].periodo, "2027-02");
+  assert.equal(releases[1].liberadoMesArs, 0);
+  assert.equal(releases[1].liberadoAcumuladoArs, 100000);
+  assert.equal(releases[1].planesFinalizados.length, 0);
+
+  // Marzo 2027 libera las cuotas en USD ($50 * 1500 = $75.000 ARS)
+  assert.equal(releases[2].periodo, "2027-03");
+  assert.equal(releases[2].liberadoMesArs, 75000);
+  assert.equal(releases[2].liberadoAcumuladoArs, 175000);
+  assert.equal(releases[2].liberadoMesUsd, 50);
+  assert.equal(releases[2].planesFinalizados[0].descripcion, "Pasajes USD");
+});
+
+test("Migración localStorage -> nube valida respaldos, resume movimientos y normaliza categorías", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  clean.transactions.push({
+    id: "tx-local-1",
+    workspace_id: wsPersonal.id,
+    created_by_user_id: "u1",
+    paid_by_user_id: "u1",
+    tipo: "INGRESO",
+    descripcion: "Sueldo local",
+    monto: 1500,
+    moneda: "USD",
+    fx_rate_snapshot: 1500,
+    es_fijo: true,
+    es_necesario: true,
+    category_id: "cat-sueldo",
+    metodo_pago: "TRANSFERENCIA",
+    fecha: "2026-11-01",
+    periodo_presupuestario: "2026-11",
+    estado: "CONFIRMADO",
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA",
+    estado_reintegro: "NO_APLICA",
+    linked_transaction_id: null,
+  });
+
+  const parsed = parseAndValidateLocalBackup(JSON.stringify(clean));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.summary.hasAnyData, true);
+    assert.equal(parsed.summary.personalTransactions, 1);
+    assert.equal(parsed.summary.hasSharedData, false);
+  }
+
+  const invalid = parseAndValidateLocalBackup("{not valid json");
+  assert.equal(invalid.ok, false);
+
+  assert.equal(
+    normalizeCategoryNameKey("  Supermercado  y  Almacén "),
+    "supermercado y almacen"
+  );
 });

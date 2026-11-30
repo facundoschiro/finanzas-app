@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
+import { CalendarCheck2 } from "lucide-react";
 import {
   Bar,
   BarChart,
   CartesianGrid,
+  ComposedChart,
   Legend,
   Line,
   LineChart,
@@ -13,9 +15,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Card, CardContent, CardHeader } from "@/components/ui/primitives";
+import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
-import { formatMoney } from "@/lib/utils";
+import { formatMoney, formatPeriodLabel, formatPeriodLong } from "@/lib/utils";
+import type { Currency, FutureInstallmentReleasePoint } from "@/types/finance";
 
 const CARD_PALETTE_LIGHT = ["#111318", "#0284c7", "#059669", "#d97706", "#4f46e5"];
 const CARD_PALETTE_DARK = ["#34d399", "#38bdf8", "#818cf8", "#fbbf24", "#fb7185"];
@@ -100,8 +103,102 @@ function CommitmentsTooltip({
   );
 }
 
+interface ReleasesChartRow {
+  periodo: string;
+  label: string;
+  liberadoMes: number;
+  liberadoAcumulado: number;
+  point: FutureInstallmentReleasePoint;
+}
+
+function ReleasesTooltip({
+  active,
+  payload,
+  isDark,
+  currency,
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: ReleasesChartRow }>;
+  isDark: boolean;
+  currency: Currency;
+}) {
+  const row = payload?.[0]?.payload;
+  if (!active || !row) return null;
+
+  const { point, liberadoMes, liberadoAcumulado } = row;
+  return (
+    <div
+      className={`max-w-[260px] rounded-xl border px-3 py-2.5 text-xs ${
+        isDark
+          ? "border-[#2a3446] bg-[#11161f] text-[#f3f4f6]"
+          : "border-[#e2dfd6] bg-white text-[#111318] shadow-[0_8px_20px_rgba(17,19,24,0.08)]"
+      }`}
+    >
+      <p className="mb-1.5 font-bold capitalize">
+        {formatPeriodLong(point.periodo)}
+      </p>
+      {point.planesFinalizados.length === 0 ? (
+        <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+          Sin vencimientos nuevos este mes
+        </p>
+      ) : (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-[11px] text-[#49505b] dark:text-[#d1d5db]">
+              Se libera este mes
+            </span>
+            <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
+              +{formatMoney(liberadoMes, currency)}
+            </span>
+          </div>
+          <div className="space-y-0.5 border-t border-[#e2dfd6] pt-1 text-[11px] dark:border-[#2a3446]">
+            {point.planesFinalizados.slice(0, 4).map((item) => (
+              <div
+                key={item.planId}
+                className="flex items-center justify-between gap-3 text-[#49505b] dark:text-[#d1d5db]"
+              >
+                <span className="truncate">
+                  {item.descripcion} ({item.cantidadCuotas}c)
+                </span>
+                <span className="font-mono-num shrink-0 font-semibold">
+                  {formatMoney(
+                    currency === "USD" ? item.montoMensualUsd : item.montoMensualArs,
+                    currency
+                  )}
+                </span>
+              </div>
+            ))}
+            {point.planesFinalizados.length > 4 && (
+              <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                +{point.planesFinalizados.length - 4} más...
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[#e2dfd6] pt-1.5 text-[11px] font-bold dark:border-[#2a3446]">
+        <span>Alivio acumulado/mes</span>
+        <span className="font-mono-num text-indigo-700 dark:text-indigo-400">
+          +{formatMoney(liberadoAcumulado, currency)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ProjectionAndUsdCharts() {
-  const { futureCommitments, historicalUsdSeries, theme, state } = useFinance();
+  const {
+    futureCommitments,
+    futureInstallmentReleases,
+    historicalUsdSeries,
+    displayCurrency,
+    theme,
+    state,
+  } = useFinance();
+
+  const [selectedReleasePeriod, setSelectedReleasePeriod] = useState<string | null>(
+    null
+  );
 
   const isDark = theme === "dark";
   const cardPalette = isDark ? CARD_PALETTE_DARK : CARD_PALETTE_LIGHT;
@@ -129,6 +226,47 @@ export function ProjectionAndUsdCharts() {
     [futureCommitments, cardNames]
   );
 
+  const releasesChartData = useMemo<ReleasesChartRow[]>(
+    () =>
+      futureInstallmentReleases.map((pt) => ({
+        periodo: pt.periodo,
+        label: pt.label,
+        liberadoMes:
+          displayCurrency === "USD" ? pt.liberadoMesUsd : pt.liberadoMesArs,
+        liberadoAcumulado:
+          displayCurrency === "USD"
+            ? pt.liberadoAcumuladoUsd
+            : pt.liberadoAcumuladoArs,
+        point: pt,
+      })),
+    [futureInstallmentReleases, displayCurrency]
+  );
+
+  const monthsWithReleases = useMemo(
+    () => futureInstallmentReleases.filter((pt) => pt.planesFinalizados.length > 0),
+    [futureInstallmentReleases]
+  );
+
+  const activeReleasePoint = useMemo(() => {
+    if (monthsWithReleases.length === 0) return null;
+    if (selectedReleasePeriod) {
+      const found = monthsWithReleases.find(
+        (m) => m.periodo === selectedReleasePeriod
+      );
+      if (found) return found;
+    }
+    return monthsWithReleases[0];
+  }, [monthsWithReleases, selectedReleasePeriod]);
+
+  const firstReleasePoint = monthsWithReleases[0] ?? null;
+  const lastReleasePoint =
+    futureInstallmentReleases[futureInstallmentReleases.length - 1] ?? null;
+  const cumulative12mRelief = lastReleasePoint
+    ? displayCurrency === "USD"
+      ? lastReleasePoint.liberadoAcumuladoUsd
+      : lastReleasePoint.liberadoAcumuladoArs
+    : 0;
+
   const chartGridStroke = isDark ? "#1f2735" : "#e2dfd6";
   const chartTickStyle = {
     fontSize: 11,
@@ -145,7 +283,8 @@ export function ProjectionAndUsdCharts() {
   };
 
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
       <Card>
         <CardHeader>
           <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
@@ -268,6 +407,204 @@ export function ProjectionAndUsdCharts() {
               </LineChart>
             </ResponsiveContainer>
           </div>
+        </CardContent>
+      </Card>
+      </div>
+
+      {/* PLATA QUE SE LIBERA POR FIN DE CUOTAS (PRÓXIMOS 12 MESES) */}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <CalendarCheck2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+                Plata que se libera por fin de cuotas (12 meses)
+              </h3>
+            </div>
+            <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+              En qué mes terminás de pagar cada compra en cuotas y cuánto alivio mensual recuperás
+            </p>
+          </div>
+
+          {firstReleasePoint && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="success">
+                Próx.: {firstReleasePoint.label} · +
+                {formatMoney(
+                  displayCurrency === "USD"
+                    ? firstReleasePoint.liberadoMesUsd
+                    : firstReleasePoint.liberadoMesArs,
+                  displayCurrency
+                )}
+                /mes
+              </Badge>
+              <Badge variant="indigo">
+                Alivio en 12m: +{formatMoney(cumulative12mRelief, displayCurrency)}/mes
+              </Badge>
+            </div>
+          )}
+        </CardHeader>
+
+        <CardContent>
+          {monthsWithReleases.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#e2dfd6] p-6 text-center text-xs text-[#747b88] dark:border-[#2a3446] dark:text-[#9ca3af]">
+              No tenés compras en cuotas (2+ cuotas) con vencimiento en los próximos 12 meses para este espacio.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="h-64 w-full min-w-0 lg:col-span-7">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={releasesChartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+                    <XAxis
+                      dataKey="label"
+                      tick={chartTickStyle}
+                      stroke={chartGridStroke}
+                      minTickGap={16}
+                    />
+                    <YAxis
+                      tick={chartTickStyle}
+                      stroke={chartGridStroke}
+                      tickFormatter={(v) =>
+                        displayCurrency === "USD"
+                          ? `$${v}`
+                          : v >= 1000000
+                            ? `${(v / 1000000).toFixed(1)}M`
+                            : `${Math.round(v / 1000)}k`
+                      }
+                    />
+                    <Tooltip
+                      content={(props) => (
+                        <ReleasesTooltip
+                          active={props.active}
+                          payload={
+                            props.payload as
+                              | ReadonlyArray<{ payload?: ReleasesChartRow }>
+                              | undefined
+                          }
+                          isDark={isDark}
+                          currency={displayCurrency}
+                        />
+                      )}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 11, color: chartTickStyle.fill }} />
+                    <Bar
+                      dataKey="liberadoMes"
+                      name="Se libera ese mes"
+                      fill={isDark ? "#34d399" : "#059669"}
+                      radius={[4, 4, 0, 0]}
+                      className="cursor-pointer"
+                      onClick={(barData) => {
+                        const row = (barData as { payload?: ReleasesChartRow } | null)
+                          ?.payload;
+                        if (row && row.point.planesFinalizados.length > 0) {
+                          setSelectedReleasePeriod(row.periodo);
+                        }
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="liberadoAcumulado"
+                      name="Alivio acumulado/mes"
+                      stroke={isDark ? "#818cf8" : "#4f46e5"}
+                      strokeWidth={2.25}
+                      strokeDasharray="4 4"
+                      dot={{ r: 3 }}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="min-w-0 space-y-3 lg:col-span-5">
+                <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
+                  {monthsWithReleases.map((m) => {
+                    const isSelected = activeReleasePoint?.periodo === m.periodo;
+                    const monthAmount =
+                      displayCurrency === "USD" ? m.liberadoMesUsd : m.liberadoMesArs;
+                    return (
+                      <button
+                        key={m.periodo}
+                        type="button"
+                        onClick={() => setSelectedReleasePeriod(m.periodo)}
+                        className={`font-mono-num shrink-0 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          isSelected
+                            ? "border-[#111318] bg-[#111318] text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-[#0a0d12]"
+                            : "border-[#e2dfd6] bg-[#faf9f6] text-[#49505b] hover:bg-[#eceae3] dark:border-[#1f2735] dark:bg-[#171d29] dark:text-[#d1d5db] dark:hover:bg-[#1b2230]"
+                        }`}
+                      >
+                        {m.label} · +{formatMoney(monthAmount, displayCurrency)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeReleasePoint && (
+                  <div className="space-y-3 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3.5 dark:border-[#1f2735] dark:bg-[#171d29]">
+                    <div>
+                      <p className="text-xs font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                        A partir de{" "}
+                        <span className="capitalize">
+                          {formatPeriodLong(activeReleasePoint.periodo)}
+                        </span>{" "}
+                        se liberan{" "}
+                        <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
+                          +
+                          {formatMoney(
+                            displayCurrency === "USD"
+                              ? activeReleasePoint.liberadoMesUsd
+                              : activeReleasePoint.liberadoMesArs,
+                            displayCurrency
+                          )}
+                          /mes
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                        Alivio acumulado desde hoy:{" "}
+                        <span className="font-mono-num font-semibold text-indigo-700 dark:text-indigo-400">
+                          +
+                          {formatMoney(
+                            displayCurrency === "USD"
+                              ? activeReleasePoint.liberadoAcumuladoUsd
+                              : activeReleasePoint.liberadoAcumuladoArs,
+                            displayCurrency
+                          )}
+                          /mes
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="divide-y divide-[#e2dfd6] rounded-lg border border-[#e2dfd6] bg-white dark:divide-[#1f2735] dark:border-[#2a3446] dark:bg-[#11161f]">
+                      {activeReleasePoint.planesFinalizados.map((item) => {
+                        const val =
+                          displayCurrency === "USD"
+                            ? item.montoMensualUsd
+                            : item.montoMensualArs;
+                        return (
+                          <div
+                            key={item.planId}
+                            className="flex items-start justify-between gap-2 px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                                {item.descripcion}
+                              </p>
+                              <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                                {item.cardName} · {item.cantidadCuotas} cuotas · última en{" "}
+                                {formatPeriodLabel(item.ultimaCuotaPeriodo)}
+                              </p>
+                            </div>
+                            <span className="font-mono-num shrink-0 font-bold text-emerald-700 dark:text-emerald-400">
+                              +{formatMoney(val, displayCurrency)}/mes
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

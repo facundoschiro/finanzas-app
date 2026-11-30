@@ -286,6 +286,28 @@ export interface FutureCommitmentPoint {
   byCard: Record<string, number>;
 }
 
+export interface ReleasedInstallmentPlanItem {
+  planId: string;
+  descripcion: string;
+  cardName: string;
+  cantidadCuotas: number;
+  ultimaCuotaPeriodo: string; // YYYY-MM (mes en que se paga la última cuota)
+  montoMensualOriginal: number;
+  moneda: Currency;
+  montoMensualArs: number;
+  montoMensualUsd: number;
+}
+
+export interface FutureInstallmentReleasePoint {
+  periodo: string; // YYYY-MM (mes en que se libera la plata = última cuota + 1 mes)
+  label: string; // Ej: "Ene 27"
+  liberadoMesArs: number;
+  liberadoMesUsd: number;
+  liberadoAcumuladoArs: number;
+  liberadoAcumuladoUsd: number;
+  planesFinalizados: ReleasedInstallmentPlanItem[];
+}
+
 export interface HistoricalUsdPoint {
   periodo: string;
   label: string;

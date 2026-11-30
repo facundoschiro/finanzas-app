@@ -13,9 +13,16 @@ import {
   confirmPendingTransactionAction,
   createInstallmentPlanAction,
   createSharedContributionAction,
+  createSharedWorkspaceAction,
   createTransactionAction,
+  importLocalBackupAction,
+  joinSharedWorkspaceAction,
+  leaveSharedWorkspaceAction,
   markStatementPaidAction,
   reconcileCashWalletAction,
+  regenerateInviteCodeAction,
+  reloadCloudDataAction,
+  removeWorkspaceMemberAction,
   settleReimbursementsAction,
 } from "@/actions/finance-actions";
 import { buildCleanStateSnapshot, type FinanceStateSnapshot } from "@/lib/demo-data";
@@ -36,6 +43,7 @@ import {
 import {
   generateInstallments,
   getFutureCardCommitments,
+  getFutureInstallmentReleases,
   suggestFirstStatementPeriod,
 } from "@/lib/finance/installments";
 import {
@@ -59,6 +67,7 @@ import type {
   ExchangeRate,
   ExchangeRateType,
   FundOrigin,
+  FutureInstallmentReleasePoint,
   InflationRate,
   Installment,
   InstallmentPlan,
@@ -250,6 +259,7 @@ interface FinanceContextValue {
   savingsSummary: WorkspaceSavingsSummary;
   cashWallet: ReturnType<typeof calculateCashWalletBalance>;
   futureCommitments: ReturnType<typeof getFutureCardCommitments>;
+  futureInstallmentReleases: FutureInstallmentReleasePoint[];
   historicalUsdSeries: ReturnType<typeof getHistoricalUsdSeries>;
   lastAlertMessage: string | null;
   clearAlertMessage: () => void;
@@ -397,6 +407,33 @@ interface FinanceContextValue {
     es_necesario_default?: boolean;
   }) => Promise<Category | null>;
   deleteCategory: (categoryId: string) => Promise<void>;
+  refreshCloudState: () => Promise<void>;
+  createSharedWorkspace: (
+    nombre: string,
+    porcentajeAporte?: number
+  ) => Promise<{ ok: boolean; error?: string; workspace?: Workspace }>;
+  joinSharedWorkspace: (
+    inviteCode: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  regenerateInviteCode: (
+    workspaceId: string
+  ) => Promise<{ ok: boolean; code?: string; error?: string }>;
+  leaveSharedWorkspace: (
+    workspaceId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  removeWorkspaceMember: (
+    workspaceId: string,
+    memberUserId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  importLocalBackupToCloud: (
+    snapshot: unknown,
+    options?: { importShared?: boolean }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    counts?: Record<string, number>;
+  }>;
+  signOutAccount: () => Promise<void>;
   resetDemoData: () => void;
 }
 
@@ -523,9 +560,10 @@ export function FinanceProvider({
   }, []);
 
   // Cargar persistencia local en Modo Demo + limpiar versiones previas + leer workspace URL
+  const hasHydratedDemoRef = useRef(false);
   useEffect(() => {
-    if (state.mode === "demo") {
-      try {
+    try {
+      if (state.mode === "demo") {
         for (const legacyKey of LEGACY_DEMO_KEYS) {
           window.localStorage.removeItem(legacyKey);
         }
@@ -555,20 +593,23 @@ export function FinanceProvider({
             });
           }
         }
-      } catch {
-        // Ignore malformed storage
       }
-    }
 
-    const params = new URLSearchParams(window.location.search);
-    const wsFromUrl = params.get("ws");
-    if (wsFromUrl && state.workspaces.some((w) => w.id === wsFromUrl)) {
-      setActiveWorkspaceIdState(wsFromUrl);
+      const params = new URLSearchParams(window.location.search);
+      const wsFromUrl = params.get("ws");
+      if (wsFromUrl && state.workspaces.some((w) => w.id === wsFromUrl)) {
+        setActiveWorkspaceIdState(wsFromUrl);
+      }
+    } catch {
+      // Ignore malformed storage
+    } finally {
+      hasHydratedDemoRef.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
+    if (!hasHydratedDemoRef.current) return;
     if (state.mode === "demo") {
       try {
         window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state));
@@ -718,6 +759,13 @@ export function FinanceProvider({
             };
           });
 
+          if (state.mode === "supabase") {
+            const sb = createClient();
+            void sb?.rpc("upsert_daily_exchange_rates", {
+              p_rates: freshItems,
+            });
+          }
+
           if (showFeedback) {
             const refType = activeWorkspace.tipo_dolar_referencia;
             const freshRate = getLatestExchangeRate(freshItems, refType, today);
@@ -759,6 +807,7 @@ export function FinanceProvider({
       }
     },
     [
+      state.mode,
       activeWorkspace.id,
       activeWorkspace.tipo_dolar_referencia,
       selectedPeriod,
@@ -915,6 +964,27 @@ export function FinanceProvider({
   const futureCommitments = useMemo(
     () =>
       getFutureCardCommitments({
+        plans: state.installmentPlans,
+        installments: state.installments,
+        cards: state.creditCards,
+        workspaceId: activeWorkspace.id,
+        startPeriod: selectedPeriod,
+        monthsCount: 12,
+        currentFxRate,
+      }),
+    [
+      state.installmentPlans,
+      state.installments,
+      state.creditCards,
+      activeWorkspace.id,
+      selectedPeriod,
+      currentFxRate,
+    ]
+  );
+
+  const futureInstallmentReleases = useMemo(
+    () =>
+      getFutureInstallmentReleases({
         plans: state.installmentPlans,
         installments: state.installments,
         cards: state.creditCards,
@@ -1464,8 +1534,16 @@ export function FinanceProvider({
           p.id === planId ? { ...p, es_fijo: nextVal } : p
         ),
       }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("installment_plans")
+          .update({ es_fijo: nextVal })
+          .eq("id", planId);
+      }
     },
-    [state.installmentPlans]
+    [state.installmentPlans, state.mode]
   );
 
   const toggleInstallmentPlanNecesario = useCallback(
@@ -1957,13 +2035,31 @@ export function FinanceProvider({
 
       if (state.mode === "supabase") {
         const sb = createClient();
-        await sb?.from("card_statement_overrides").upsert(
-          {
-            workspace_id: activeWorkspace.id,
-            ...input,
-          },
-          { onConflict: "card_id,periodo" }
-        );
+        const { data: upserted } = await sb!
+          .from("card_statement_overrides")
+          .upsert(
+            {
+              workspace_id: activeWorkspace.id,
+              ...input,
+            },
+            { onConflict: "card_id,periodo" }
+          )
+          .select("*")
+          .single();
+
+        if (upserted) {
+          const row = upserted as CardStatementOverride;
+          setState((prev) => ({
+            ...prev,
+            cardStatementOverrides: [
+              ...prev.cardStatementOverrides.filter(
+                (o) =>
+                  !(o.card_id === row.card_id && o.periodo === row.periodo)
+              ),
+              row,
+            ],
+          }));
+        }
       }
     },
     [state.mode, state.cardStatementOverrides, activeWorkspace.id]
@@ -1991,6 +2087,9 @@ export function FinanceProvider({
       );
 
       if (state.mode === "supabase") {
+        const createdPlans: InstallmentPlan[] = [];
+        const createdInsts: Installment[] = [];
+
         for (const line of activeNewLines) {
           if (
             params.cardId &&
@@ -2003,7 +2102,7 @@ export function FinanceProvider({
               params.period,
               -(line.cuotaActual - 1)
             );
-            await createInstallmentPlanAction({
+            const res = await createInstallmentPlanAction({
               workspace_id: activeWorkspace.id,
               card_id: params.cardId,
               descripcion: line.descripcion,
@@ -2011,14 +2110,20 @@ export function FinanceProvider({
               moneda: line.moneda,
               cantidad_cuotas: line.cantidadCuotas,
               fecha_compra: line.fecha,
+              es_fijo: Boolean(line.es_fijo),
               es_necesario: line.es_necesario,
               category_id: line.category_id,
               first_period_override: firstPeriod,
+              markPriorPaidBeforePeriod: params.period,
               origen_fondos:
                 activeWorkspace.tipo === "SHARED" ? "BOLSILLO_PERSONAL" : null,
               modo_reintegro:
                 activeWorkspace.tipo === "SHARED" ? "DESDE_POZO" : "NO_APLICA",
             });
+            if (res.ok && "plan" in res && res.plan && res.installments) {
+              createdPlans.push(res.plan);
+              createdInsts.push(...res.installments);
+            }
           } else {
             await addTransaction({
               workspaceId: activeWorkspace.id,
@@ -2036,6 +2141,34 @@ export function FinanceProvider({
             });
           }
           importedCount += 1;
+        }
+
+        if (!params.cardId && activeTaxes.length > 0) {
+          for (const tax of activeTaxes) {
+            await addTransaction({
+              workspaceId: activeWorkspace.id,
+              tipo: tax.tipo,
+              descripcion: tax.descripcion,
+              monto: tax.monto,
+              moneda: tax.moneda,
+              es_fijo: true,
+              es_necesario: true,
+              category_id: null,
+              metodo_pago: tax.metodo_pago,
+              fecha: tax.fecha,
+              periodo_presupuestario: params.period,
+              estado: "CONFIRMADO",
+            });
+            importedCount += 1;
+          }
+        }
+
+        if (createdPlans.length > 0 || createdInsts.length > 0) {
+          setState((prev) => ({
+            ...prev,
+            installmentPlans: [...createdPlans, ...prev.installmentPlans],
+            installments: [...prev.installments, ...createdInsts],
+          }));
         }
       } else {
         const createdTxs: Transaction[] = [];
@@ -2205,11 +2338,9 @@ export function FinanceProvider({
   const addInstallmentPlan = useCallback(
     async (input: AddInstallmentPlanInput) => {
       if (state.mode === "supabase") {
-        const { es_fijo: _ignoredEsFijo, ...actionFields } = input;
-        void _ignoredEsFijo;
         const res = await createInstallmentPlanAction({
           workspace_id: activeWorkspace.id,
-          ...actionFields,
+          ...input,
         });
         if (res.ok && "plan" in res && res.plan && res.installments) {
           setState((prev) => ({
@@ -2815,6 +2946,168 @@ export function FinanceProvider({
     [state.mode]
   );
 
+  const refreshCloudState = useCallback(async () => {
+    if (state.mode !== "supabase") return;
+    const res = await reloadCloudDataAction();
+    if (res.ok && res.data && res.data.currentUser) {
+      const freshData = res.data;
+      setState((prev) => ({
+        ...prev,
+        ...freshData,
+        currentUser: freshData.currentUser ?? prev.currentUser,
+      }));
+    }
+  }, [state.mode]);
+
+  const createSharedWorkspace = useCallback(
+    async (nombre: string, porcentajeAporte = 50) => {
+      if (state.mode !== "supabase") {
+        return {
+          ok: false,
+          error: "Creá tu cuenta en la nube para compartir un Fondo Común entre dispositivos.",
+        };
+      }
+      const res = await createSharedWorkspaceAction({
+        nombre,
+        porcentajeAporteUsuario: porcentajeAporte,
+      });
+      if (!res.ok) {
+        return { ok: false, error: res.error ?? "No se pudo crear el espacio." };
+      }
+      await refreshCloudState();
+      if ("workspace" in res && res.workspace) {
+        setActiveWorkspaceId(res.workspace.id);
+      }
+      return {
+        ok: true,
+        workspace: "workspace" in res ? res.workspace : undefined,
+      };
+    },
+    [state.mode, refreshCloudState, setActiveWorkspaceId]
+  );
+
+  const joinSharedWorkspace = useCallback(
+    async (inviteCode: string) => {
+      if (state.mode !== "supabase") {
+        return {
+          ok: false,
+          error: "Iniciá sesión en la nube para unirte con código.",
+        };
+      }
+      const res = await joinSharedWorkspaceAction(inviteCode);
+      if (!res.ok) {
+        return { ok: false, error: res.error ?? "Código inválido o inexistente." };
+      }
+      await refreshCloudState();
+      if ("workspaceId" in res && res.workspaceId) {
+        setActiveWorkspaceId(res.workspaceId);
+      }
+      return { ok: true };
+    },
+    [state.mode, refreshCloudState, setActiveWorkspaceId]
+  );
+
+  const regenerateInviteCode = useCallback(
+    async (workspaceId: string) => {
+      if (state.mode !== "supabase") {
+        return { ok: false, error: "Solo disponible en modo nube." };
+      }
+      const res = await regenerateInviteCodeAction(workspaceId);
+      if (!res.ok || !("code" in res) || !res.code) {
+        return {
+          ok: false,
+          error:
+            "error" in res && res.error
+              ? res.error
+              : "No se pudo regenerar el código.",
+        };
+      }
+      setState((prev) => ({
+        ...prev,
+        workspaces: prev.workspaces.map((w) =>
+          w.id === workspaceId ? { ...w, invite_code: res.code! } : w
+        ),
+      }));
+      return { ok: true, code: res.code };
+    },
+    [state.mode]
+  );
+
+  const leaveSharedWorkspace = useCallback(
+    async (workspaceId: string) => {
+      if (state.mode !== "supabase") {
+        return { ok: false, error: "Solo disponible en modo nube." };
+      }
+      const res = await leaveSharedWorkspaceAction(workspaceId);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error:
+            "error" in res && res.error
+              ? res.error
+              : "No se pudo salir del espacio compartido.",
+        };
+      }
+      await refreshCloudState();
+      const personal = state.workspaces.find((w) => w.tipo === "PERSONAL");
+      if (personal) {
+        setActiveWorkspaceId(personal.id);
+      }
+      return { ok: true };
+    },
+    [state.mode, state.workspaces, refreshCloudState, setActiveWorkspaceId]
+  );
+
+  const removeWorkspaceMember = useCallback(
+    async (workspaceId: string, memberUserId: string) => {
+      if (state.mode !== "supabase") {
+        return { ok: false, error: "Solo disponible en modo nube." };
+      }
+      const res = await removeWorkspaceMemberAction(workspaceId, memberUserId);
+      if (!res.ok) {
+        return {
+          ok: false,
+          error:
+            "error" in res && res.error
+              ? res.error
+              : "No se pudo quitar al miembro.",
+        };
+      }
+      await refreshCloudState();
+      return { ok: true };
+    },
+    [state.mode, refreshCloudState]
+  );
+
+  const importLocalBackupToCloud = useCallback(
+    async (snapshot: unknown, options?: { importShared?: boolean }) => {
+      if (state.mode !== "supabase") {
+        return {
+          ok: false,
+          error: "Primero conectate con tu cuenta en la nube para importar.",
+        };
+      }
+      const res = await importLocalBackupAction({
+        snapshot,
+        importShared: options?.importShared ?? true,
+      });
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      await refreshCloudState();
+      return { ok: true, counts: res.counts };
+    },
+    [state.mode, refreshCloudState]
+  );
+
+  const signOutAccount = useCallback(async () => {
+    const sb = createClient();
+    if (sb) {
+      await sb.auth.signOut();
+    }
+    window.location.assign("/login");
+  }, []);
+
   const resetDemoData = useCallback(() => {
     if (state.mode !== "demo") return;
     window.localStorage.removeItem(DEMO_STORAGE_KEY);
@@ -2872,6 +3165,7 @@ export function FinanceProvider({
     savingsSummary,
     cashWallet,
     futureCommitments,
+    futureInstallmentReleases,
     historicalUsdSeries,
     lastAlertMessage,
     clearAlertMessage,
@@ -2913,6 +3207,14 @@ export function FinanceProvider({
     deleteKeywordRule,
     addCategory,
     deleteCategory,
+    refreshCloudState,
+    createSharedWorkspace,
+    joinSharedWorkspace,
+    regenerateInviteCode,
+    leaveSharedWorkspace,
+    removeWorkspaceMember,
+    importLocalBackupToCloud,
+    signOutAccount,
     resetDemoData,
   };
 

@@ -49,18 +49,40 @@ export async function loadInitialFinanceData(): Promise<HydratedFinanceData | nu
 
   if (!user) return null;
 
-  const [{ data: profile }, { data: workspacesData }] = await Promise.all([
+  let [{ data: profile }, { data: workspacesData }] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
     supabase.from("workspaces").select("*").order("created_at", { ascending: true }),
   ]);
 
-  const workspaces = (workspacesData ?? []) as Workspace[];
+  let workspaces = (workspacesData ?? []) as Workspace[];
+
+  if (workspaces.length === 0 || !profile) {
+    await supabase.rpc("ensure_user_bootstrap");
+    const [profRes, wsRes] = await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabase.from("workspaces").select("*").order("created_at", { ascending: true }),
+    ]);
+    profile = profRes.data;
+    workspaces = (wsRes.data ?? []) as Workspace[];
+  }
+
+  const fallbackProfile: Profile = (profile as Profile | null) ?? {
+    id: user.id,
+    nombre:
+      (user.user_metadata?.full_name as string | undefined) ||
+      (user.user_metadata?.name as string | undefined) ||
+      user.email?.split("@")[0] ||
+      "Usuario",
+    email: user.email ?? "",
+    telegram_chat_id: null,
+  };
+
   const wsIds = workspaces.map((w) => w.id);
 
   if (wsIds.length === 0) {
     return {
       mode: "supabase",
-      currentUser: (profile as Profile | null) ?? null,
+      currentUser: fallbackProfile,
       workspaces: [],
       members: [],
       categories: [],
@@ -137,7 +159,7 @@ export async function loadInitialFinanceData(): Promise<HydratedFinanceData | nu
 
   return {
     mode: "supabase",
-    currentUser: (profile as Profile | null) ?? null,
+    currentUser: fallbackProfile,
     workspaces,
     members: (membersData ?? []) as WorkspaceMember[],
     categories: (categoriesData ?? []) as Category[],

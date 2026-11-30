@@ -8,8 +8,13 @@ import {
   calculateUnifiedBudget,
 } from "@/lib/finance/budget";
 import { getLatestExchangeRate } from "@/lib/finance/exchange-rate";
+import {
+  normalizeCategoryNameKey,
+  parseAndValidateLocalBackup,
+} from "@/lib/finance/cloud-migration";
 import { generateInstallments, suggestFirstStatementPeriod } from "@/lib/finance/installments";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { loadInitialFinanceData } from "@/lib/supabase/data-loader";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { sendTelegramMessage } from "@/lib/telegram/api";
 import { formatMoney, getCurrentPeriod, getTodayIso } from "@/lib/utils";
@@ -54,6 +59,7 @@ export async function createTransactionAction(input: {
   category_id: string | null;
   metodo_pago: PaymentMethod;
   fecha: string;
+  periodo_presupuestario?: string | null;
   estado?: TransactionStatus;
   origen_fondos?: FundOrigin | null;
   modo_reintegro?: ReimbursementMode;
@@ -128,6 +134,8 @@ export async function createTransactionAction(input: {
       category_id: categoryId,
       metodo_pago: input.metodo_pago,
       fecha: input.fecha,
+      periodo_presupuestario:
+        input.periodo_presupuestario ?? input.fecha.slice(0, 7),
       estado: input.estado ?? "CONFIRMADO",
       origen_fondos: origen,
       modo_reintegro: modo,
@@ -227,6 +235,7 @@ export async function createSharedContributionAction(input: {
       es_necesario: true,
       metodo_pago: "TRANSFERENCIA",
       fecha,
+      periodo_presupuestario: fecha.slice(0, 7),
       estado: "CONFIRMADO",
       origen_fondos: null,
       modo_reintegro: "NO_APLICA",
@@ -254,6 +263,7 @@ export async function createSharedContributionAction(input: {
       es_necesario: true,
       metodo_pago: "TRANSFERENCIA",
       fecha,
+      periodo_presupuestario: fecha.slice(0, 7),
       estado: "CONFIRMADO",
       origen_fondos: "POZO_COMUN",
       modo_reintegro: "NO_APLICA",
@@ -346,18 +356,31 @@ export async function createInstallmentPlanAction(input: {
   moneda: Currency;
   cantidad_cuotas: number;
   fecha_compra: string;
+  es_fijo?: boolean;
   es_necesario: boolean;
   category_id: string | null;
   first_period_override?: string;
+  markPriorPaidBeforePeriod?: string | null;
   origen_fondos?: FundOrigin | null;
   modo_reintegro?: ReimbursementMode;
 }) {
   const { supabase, user } = await getAuthenticatedSupabase();
   if (!supabase || !user) return { ok: false, mode: "demo" as const };
 
-  const [{ data: card }, { data: ws }] = await Promise.all([
+  const [{ data: card }, { data: ws }, { data: rates }] = await Promise.all([
     supabase.from("credit_cards").select("*").eq("id", input.card_id).single(),
-    supabase.from("workspaces").select("tipo").eq("id", input.workspace_id).single(),
+    supabase
+      .from("workspaces")
+      .select("tipo, tipo_dolar_referencia")
+      .eq("id", input.workspace_id)
+      .single(),
+    input.markPriorPaidBeforePeriod
+      ? supabase
+          .from("exchange_rates")
+          .select("*")
+          .order("fecha", { ascending: false })
+          .limit(20)
+      : Promise.resolve({ data: [] }),
   ]);
 
   const firstPeriod =
@@ -386,6 +409,7 @@ export async function createInstallmentPlanAction(input: {
       moneda: input.moneda,
       cantidad_cuotas: input.cantidad_cuotas,
       fecha_compra: input.fecha_compra,
+      es_fijo: Boolean(input.es_fijo),
       es_necesario: input.es_necesario,
       category_id: input.category_id,
       origen_fondos: origen,
@@ -400,15 +424,30 @@ export async function createInstallmentPlanAction(input: {
     return { ok: false, error: planError?.message ?? "Error creando plan" };
   }
 
+  const sealedRate = input.markPriorPaidBeforePeriod
+    ? getLatestExchangeRate(
+        (rates ?? []) as ExchangeRate[],
+        (ws as { tipo_dolar_referencia?: ExchangeRateType } | null)
+          ?.tipo_dolar_referencia ?? "MEP",
+        input.fecha_compra
+      )
+    : null;
+
   const generated = generateInstallments(plan as InstallmentPlan, firstPeriod).map(
-    (inst) => ({
-      plan_id: plan.id,
-      numero_cuota: inst.numero_cuota,
-      monto_cuota: inst.monto_cuota,
-      periodo_resumen: inst.periodo_resumen,
-      estado: "PENDIENTE",
-      fx_rate_snapshot: null,
-    })
+    (inst) => {
+      const isPriorPaid =
+        Boolean(input.markPriorPaidBeforePeriod) &&
+        inst.periodo_resumen < input.markPriorPaidBeforePeriod!;
+      return {
+        plan_id: plan.id,
+        numero_cuota: inst.numero_cuota,
+        monto_cuota: inst.monto_cuota,
+        periodo_resumen: inst.periodo_resumen,
+        estado: isPriorPaid ? "PAGADA" : "PENDIENTE",
+        fx_rate_snapshot: isPriorPaid ? sealedRate : null,
+        paid_at: isPriorPaid ? `${inst.periodo_resumen}-28T12:00:00Z` : null,
+      };
+    }
   );
 
   const { data: insertedInstallments, error: instError } = await supabase
@@ -530,34 +569,17 @@ export async function createSharedWorkspaceAction(input: {
   const { supabase, user } = await getAuthenticatedSupabase();
   if (!supabase || !user) return { ok: false, mode: "demo" as const };
 
-  const { data: ws, error } = await supabase
-    .from("workspaces")
-    .insert({
-      nombre: input.nombre || "Fondo Común / Casa",
-      tipo: "SHARED",
-      moneda_principal: "ARS",
-      tipo_dolar_referencia: "MEP",
-      pct_ahorro: 20,
-      pct_necesarios: 55,
-      pct_evitables: 25,
-      porcentaje_aporte_default: 50,
-    })
-    .select("*")
-    .single();
+  const { data, error } = await supabase.rpc("create_shared_workspace", {
+    p_nombre: input.nombre || "Fondo Común / Casa",
+    p_porcentaje_aporte: input.porcentajeAporteUsuario ?? 50,
+  });
 
-  if (error || !ws) {
+  if (error || !data) {
     return { ok: false, error: error?.message ?? "No se pudo crear el espacio" };
   }
 
-  await supabase.from("workspace_members").insert({
-    workspace_id: ws.id,
-    user_id: user.id,
-    rol: "OWNER",
-    porcentaje_aporte: input.porcentajeAporteUsuario ?? 50,
-  });
-
   revalidatePath("/");
-  return { ok: true, workspace: ws as Workspace };
+  return { ok: true, workspace: data as Workspace };
 }
 
 export async function joinSharedWorkspaceAction(inviteCode: string) {
@@ -571,4 +593,524 @@ export async function joinSharedWorkspaceAction(inviteCode: string) {
   if (error) return { ok: false, error: error.message };
   revalidatePath("/");
   return { ok: true, workspaceId: data as string };
+}
+
+export async function regenerateInviteCodeAction(workspaceId: string) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) return { ok: false, mode: "demo" as const };
+
+  const { data, error } = await supabase.rpc("regenerate_workspace_invite_code", {
+    p_workspace_id: workspaceId,
+  });
+
+  if (error || !data) {
+    return { ok: false, error: error?.message ?? "No se pudo regenerar el código" };
+  }
+
+  revalidatePath("/");
+  return { ok: true, code: data as string };
+}
+
+export async function leaveSharedWorkspaceAction(workspaceId: string) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) return { ok: false, mode: "demo" as const };
+
+  const { data: shouldDeleteWorkspace, error: prepErr } = await supabase.rpc(
+    "promote_next_owner_before_leave",
+    { p_workspace_id: workspaceId }
+  );
+
+  if (prepErr) {
+    return { ok: false, error: prepErr.message };
+  }
+
+  if (shouldDeleteWorkspace) {
+    const { error: delWsErr } = await supabase
+      .from("workspaces")
+      .delete()
+      .eq("id", workspaceId);
+    if (delWsErr) return { ok: false, error: delWsErr.message };
+  } else {
+    const { error: delMemErr } = await supabase
+      .from("workspace_members")
+      .delete()
+      .eq("workspace_id", workspaceId)
+      .eq("user_id", user.id);
+    if (delMemErr) return { ok: false, error: delMemErr.message };
+  }
+
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export async function removeWorkspaceMemberAction(
+  workspaceId: string,
+  memberUserId: string
+) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) return { ok: false, mode: "demo" as const };
+
+  if (memberUserId === user.id) {
+    return { ok: false, error: "Usá la opción Salir del espacio." };
+  }
+
+  const { error } = await supabase
+    .from("workspace_members")
+    .delete()
+    .eq("workspace_id", workspaceId)
+    .eq("user_id", memberUserId);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidatePath("/");
+  return { ok: true };
+}
+
+export async function reloadCloudDataAction() {
+  const data = await loadInitialFinanceData();
+  if (!data) {
+    return { ok: false as const };
+  }
+  return { ok: true as const, data };
+}
+
+export async function importLocalBackupAction(input: {
+  snapshot: unknown;
+  importShared?: boolean;
+}) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) {
+    return { ok: false as const, error: "Sesión no autenticada." };
+  }
+
+  const validated = parseAndValidateLocalBackup(input.snapshot);
+  if (!validated.ok) {
+    return { ok: false as const, error: validated.error };
+  }
+
+  const snap = validated.snapshot;
+  await supabase.rpc("ensure_user_bootstrap");
+
+  const [{ data: cloudWsRaw }, { data: cloudCatsRaw }] = await Promise.all([
+    supabase.from("workspaces").select("*").order("created_at", { ascending: true }),
+    supabase.from("categories").select("*"),
+  ]);
+
+  const cloudWorkspaces = (cloudWsRaw ?? []) as Workspace[];
+  const personalCloud = cloudWorkspaces.find((w) => w.tipo === "PERSONAL");
+  if (!personalCloud) {
+    return {
+      ok: false as const,
+      error: "No se encontró tu espacio personal en la nube.",
+    };
+  }
+
+  let sharedCloud = cloudWorkspaces.find((w) => w.tipo === "SHARED") ?? null;
+  let createdSharedWorkspace = false;
+
+  const localPersonalWs = snap.workspaces.filter((w) => w.tipo === "PERSONAL");
+  const localSharedWs = snap.workspaces.filter((w) => w.tipo === "SHARED");
+
+  const wsMap = new Map<string, string>();
+  for (const lw of localPersonalWs) {
+    wsMap.set(lw.id, personalCloud.id);
+  }
+
+  if (input.importShared && localSharedWs.length > 0 && validated.summary.hasSharedData) {
+    if (!sharedCloud) {
+      const { data: createdWs } = await supabase.rpc("create_shared_workspace", {
+        p_nombre: localSharedWs[0].nombre || "Fondo Común / Casa",
+        p_porcentaje_aporte: 50,
+      });
+      if (createdWs) {
+        sharedCloud = createdWs as Workspace;
+        createdSharedWorkspace = true;
+      }
+    }
+    if (sharedCloud) {
+      for (const lw of localSharedWs) {
+        wsMap.set(lw.id, sharedCloud.id);
+      }
+    }
+  }
+
+  // Mapa de categorías: por nombre normalizado (globales + existentes del workspace)
+  const existingCats = (cloudCatsRaw ?? []) as Array<{
+    id: string;
+    workspace_id: string | null;
+    nombre: string;
+  }>;
+  const catMap = new Map<string, string>();
+  const categoriesToCreate: Array<{
+    oldId: string;
+    workspace_id: string;
+    nombre: string;
+    icono: string;
+    color: string;
+    es_fijo_default: boolean;
+    es_necesario_default: boolean;
+  }> = [];
+
+  for (const localCat of snap.categories ?? []) {
+    const targetWsId =
+      localCat.workspace_id === null
+        ? null
+        : wsMap.get(localCat.workspace_id) ?? null;
+
+    if (localCat.workspace_id !== null && !targetWsId) {
+      continue;
+    }
+
+    const norm = normalizeCategoryNameKey(String(localCat.nombre ?? ""));
+    const match = existingCats.find(
+      (c) =>
+        normalizeCategoryNameKey(c.nombre) === norm &&
+        (c.workspace_id === null || c.workspace_id === targetWsId)
+    );
+    if (match) {
+      catMap.set(localCat.id, match.id);
+    } else if (norm) {
+      categoriesToCreate.push({
+        oldId: localCat.id,
+        workspace_id: targetWsId ?? personalCloud.id,
+        nombre: String(localCat.nombre).trim(),
+        icono: String(localCat.icono || "tag"),
+        color: String(localCat.color || "#6366f1"),
+        es_fijo_default: Boolean(localCat.es_fijo_default),
+        es_necesario_default: localCat.es_necesario_default ?? true,
+      });
+    }
+  }
+
+  let createdCatsCount = 0;
+  if (categoriesToCreate.length > 0) {
+    const { data: insertedCats } = await supabase
+      .from("categories")
+      .insert(
+        categoriesToCreate.map(({ oldId: _ignored, ...rest }) => {
+          void _ignored;
+          return rest;
+        })
+      )
+      .select("id");
+    if (insertedCats) {
+      insertedCats.forEach((row, idx) => {
+        const src = categoriesToCreate[idx];
+        if (src) catMap.set(src.oldId, row.id);
+      });
+      createdCatsCount = insertedCats.length;
+    }
+  }
+
+  // Tarjetas de crédito
+  const cardMap = new Map<string, string>();
+  const cardsToInsert = (snap.creditCards ?? [])
+    .map((c) => {
+      const targetWs = wsMap.get(c.workspace_id);
+      if (!targetWs) return null;
+      return {
+        oldId: c.id,
+        workspace_id: targetWs,
+        owner_user_id: user.id,
+        nombre: String(c.nombre),
+        dia_cierre_habitual: Math.min(31, Math.max(1, Number(c.dia_cierre_habitual) || 20)),
+        dia_vencimiento_habitual: Math.min(31, Math.max(1, Number(c.dia_vencimiento_habitual) || 5)),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (cardsToInsert.length > 0) {
+    const { data: insertedCards, error: cardsErr } = await supabase
+      .from("credit_cards")
+      .insert(
+        cardsToInsert.map(({ oldId: _ignored, ...rest }) => {
+          void _ignored;
+          return rest;
+        })
+      )
+      .select("id");
+    if (cardsErr) {
+      return { ok: false as const, error: `Error importando tarjetas: ${cardsErr.message}` };
+    }
+    (insertedCards ?? []).forEach((row, idx) => {
+      const src = cardsToInsert[idx];
+      if (src) cardMap.set(src.oldId, row.id);
+    });
+  }
+
+  // Planes en cuotas
+  const planMap = new Map<string, string>();
+  const plansToInsert = (snap.installmentPlans ?? [])
+    .map((p) => {
+      const targetWs = wsMap.get(p.workspace_id);
+      const targetCard = cardMap.get(p.card_id);
+      if (!targetWs || !targetCard) return null;
+      return {
+        oldId: p.id,
+        workspace_id: targetWs,
+        card_id: targetCard,
+        paid_by_user_id: user.id,
+        descripcion: String(p.descripcion),
+        monto_total: Math.max(0.01, Number(p.monto_total) || 0.01),
+        moneda: p.moneda === "USD" ? "USD" : "ARS",
+        cantidad_cuotas: Math.min(60, Math.max(1, Math.round(Number(p.cantidad_cuotas) || 1))),
+        fecha_compra: String(p.fecha_compra || getTodayIso()).slice(0, 10),
+        es_fijo: Boolean(p.es_fijo),
+        es_necesario: Boolean(p.es_necesario),
+        category_id: p.category_id ? (catMap.get(p.category_id) ?? null) : null,
+        origen_fondos: p.origen_fondos ?? null,
+        modo_reintegro: p.modo_reintegro ?? "NO_APLICA",
+        estado_reintegro: p.estado_reintegro ?? "NO_APLICA",
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (plansToInsert.length > 0) {
+    const { data: insertedPlans, error: plansErr } = await supabase
+      .from("installment_plans")
+      .insert(
+        plansToInsert.map(({ oldId: _ignored, ...rest }) => {
+          void _ignored;
+          return rest;
+        })
+      )
+      .select("id");
+    if (plansErr) {
+      return { ok: false as const, error: `Error importando planes de cuotas: ${plansErr.message}` };
+    }
+    (insertedPlans ?? []).forEach((row, idx) => {
+      const src = plansToInsert[idx];
+      if (src) planMap.set(src.oldId, row.id);
+    });
+  }
+
+  // Cuotas
+  const installmentsToInsert = (snap.installments ?? [])
+    .map((inst) => {
+      const targetPlan = planMap.get(inst.plan_id);
+      if (!targetPlan) return null;
+      return {
+        plan_id: targetPlan,
+        numero_cuota: Math.max(1, Math.round(Number(inst.numero_cuota) || 1)),
+        monto_cuota: Math.max(0.01, Number(inst.monto_cuota) || 0.01),
+        periodo_resumen: String(inst.periodo_resumen),
+        estado: inst.estado === "PAGADA" ? "PAGADA" : "PENDIENTE",
+        fx_rate_snapshot:
+          typeof inst.fx_rate_snapshot === "number" && inst.fx_rate_snapshot > 0
+            ? inst.fx_rate_snapshot
+            : null,
+        paid_at: inst.paid_at ?? null,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (installmentsToInsert.length > 0) {
+    const { error: instErr } = await supabase
+      .from("installments")
+      .insert(installmentsToInsert);
+    if (instErr) {
+      return { ok: false as const, error: `Error importando cuotas: ${instErr.message}` };
+    }
+  }
+
+  // Movimientos
+  const txMap = new Map<string, string>();
+  const txsToInsert = (snap.transactions ?? [])
+    .map((tx) => {
+      const targetWs = wsMap.get(tx.workspace_id);
+      if (!targetWs) return null;
+      const fecha = String(tx.fecha || getTodayIso()).slice(0, 10);
+      return {
+        oldId: tx.id,
+        oldLinkedId: tx.linked_transaction_id ?? null,
+        workspace_id: targetWs,
+        created_by_user_id: user.id,
+        paid_by_user_id: user.id,
+        tipo: tx.tipo,
+        descripcion: String(tx.descripcion),
+        monto: Math.max(0.01, Number(tx.monto) || 0.01),
+        moneda: tx.moneda === "USD" ? "USD" : "ARS",
+        fx_rate_snapshot:
+          typeof tx.fx_rate_snapshot === "number" && tx.fx_rate_snapshot > 0
+            ? tx.fx_rate_snapshot
+            : 1,
+        es_fijo: Boolean(tx.es_fijo),
+        es_necesario: Boolean(tx.es_necesario),
+        category_id: tx.category_id ? (catMap.get(tx.category_id) ?? null) : null,
+        metodo_pago: tx.metodo_pago ?? "TRANSFERENCIA",
+        fecha,
+        periodo_presupuestario: tx.periodo_presupuestario ?? fecha.slice(0, 7),
+        estado: tx.estado === "PENDIENTE" ? "PENDIENTE" : "CONFIRMADO",
+        origen_fondos: tx.origen_fondos ?? null,
+        modo_reintegro: tx.modo_reintegro ?? "NO_APLICA",
+        estado_reintegro: tx.estado_reintegro ?? "NO_APLICA",
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (txsToInsert.length > 0) {
+    const { data: insertedTxs, error: txErr } = await supabase
+      .from("transactions")
+      .insert(
+        txsToInsert.map(({ oldId: _a, oldLinkedId: _b, ...rest }) => {
+          void _a;
+          void _b;
+          return rest;
+        })
+      )
+      .select("id");
+    if (txErr) {
+      return { ok: false as const, error: `Error importando movimientos: ${txErr.message}` };
+    }
+    (insertedTxs ?? []).forEach((row, idx) => {
+      const src = txsToInsert[idx];
+      if (src) txMap.set(src.oldId, row.id);
+    });
+
+    const linkUpdates = txsToInsert
+      .filter((src) => src.oldLinkedId && txMap.has(src.oldId) && txMap.has(src.oldLinkedId))
+      .map((src) =>
+        supabase
+          .from("transactions")
+          .update({ linked_transaction_id: txMap.get(src.oldLinkedId!)! })
+          .eq("id", txMap.get(src.oldId)!)
+      );
+    if (linkUpdates.length > 0) {
+      await Promise.all(linkUpdates);
+    }
+  }
+
+  // Metas de ahorro
+  const goalsToInsert = (snap.savingsGoals ?? [])
+    .map((g) => {
+      const targetWs = wsMap.get(g.workspace_id);
+      if (!targetWs) return null;
+      return {
+        workspace_id: targetWs,
+        nombre: String(g.nombre),
+        tipo_meta: g.tipo_meta === "LARGO_PLAZO" ? "LARGO_PLAZO" : "OBJETIVO_FIJO",
+        monto_objetivo:
+          g.monto_objetivo !== null && Number(g.monto_objetivo) > 0
+            ? Number(g.monto_objetivo)
+            : null,
+        monto_asignado: Math.max(0, Number(g.monto_asignado) || 0),
+        monto_usado: Math.max(0, Number(g.monto_usado) || 0),
+        moneda: g.moneda === "USD" ? "USD" : "ARS",
+        porcentaje_asignacion: Math.min(
+          100,
+          Math.max(0, Number(g.porcentaje_asignacion) || 0)
+        ),
+        icono: String(g.icono || "piggy-bank"),
+        color: String(g.color || "#10b981"),
+        completada: Boolean(g.completada),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (goalsToInsert.length > 0) {
+    const { error: goalsErr } = await supabase
+      .from("savings_goals")
+      .insert(goalsToInsert);
+    if (goalsErr) {
+      return { ok: false as const, error: `Error importando ahorros: ${goalsErr.message}` };
+    }
+  }
+
+  // Plantillas recurrentes
+  const templatesToInsert = (snap.recurringTemplates ?? [])
+    .map((tpl) => {
+      const targetWs = wsMap.get(tpl.workspace_id);
+      if (!targetWs) return null;
+      return {
+        workspace_id: targetWs,
+        tipo: tpl.tipo,
+        descripcion: String(tpl.descripcion),
+        monto: Math.max(0.01, Number(tpl.monto) || 0.01),
+        moneda: tpl.moneda === "USD" ? "USD" : "ARS",
+        category_id: tpl.category_id ? (catMap.get(tpl.category_id) ?? null) : null,
+        metodo_pago: tpl.metodo_pago ?? "TRANSFERENCIA",
+        es_necesario: Boolean(tpl.es_necesario),
+        dia_habitual: Math.min(31, Math.max(1, Math.round(Number(tpl.dia_habitual) || 1))),
+        activo: tpl.activo ?? true,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (templatesToInsert.length > 0) {
+    await supabase.from("recurring_templates").insert(templatesToInsert);
+  }
+
+  // Reglas de autocompletado (requieren category_id válido)
+  const rulesToInsert = (snap.keywordRules ?? [])
+    .map((r) => {
+      const targetWs = wsMap.get(r.workspace_id);
+      const targetCat = r.category_id ? catMap.get(r.category_id) : null;
+      if (!targetWs || !targetCat) return null;
+      return {
+        workspace_id: targetWs,
+        palabra_clave: String(r.palabra_clave).toLowerCase(),
+        category_id: targetCat,
+        es_fijo: Boolean(r.es_fijo),
+        es_necesario: Boolean(r.es_necesario),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (rulesToInsert.length > 0) {
+    await supabase.from("keyword_rules").insert(rulesToInsert);
+  }
+
+  // Ajustes reales de resumen
+  const overridesToUpsert = (snap.cardStatementOverrides ?? [])
+    .map((ov) => {
+      const targetWs = wsMap.get(ov.workspace_id);
+      const targetCard = cardMap.get(ov.card_id);
+      if (!targetWs || !targetCard) return null;
+      return {
+        workspace_id: targetWs,
+        card_id: targetCard,
+        periodo: String(ov.periodo),
+        fecha_cierre_real: ov.fecha_cierre_real ?? null,
+        fecha_vencimiento_real: ov.fecha_vencimiento_real ?? null,
+        impuestos_resumen_ars: Math.max(0, Number(ov.impuestos_resumen_ars) || 0),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (overridesToUpsert.length > 0) {
+    await supabase
+      .from("card_statement_overrides")
+      .upsert(overridesToUpsert, { onConflict: "card_id,periodo" });
+  }
+
+  // Índices de inflación locales si hubiera
+  const inflationToUpsert = (snap.inflationRates ?? []).filter(
+    (inf) =>
+      typeof inf.periodo === "string" &&
+      /^\d{4}-\d{2}$/.test(inf.periodo) &&
+      typeof inf.ipc_mensual_pct === "number"
+  );
+  if (inflationToUpsert.length > 0) {
+    await supabase
+      .from("inflation_rates")
+      .upsert(inflationToUpsert, { onConflict: "periodo" });
+  }
+
+  revalidatePath("/");
+  return {
+    ok: true as const,
+    createdSharedWorkspace,
+    counts: {
+      transactions: txsToInsert.length,
+      creditCards: cardsToInsert.length,
+      installmentPlans: plansToInsert.length,
+      installments: installmentsToInsert.length,
+      savingsGoals: goalsToInsert.length,
+      recurringTemplates: templatesToInsert.length,
+      categories: createdCatsCount,
+      keywordRules: rulesToInsert.length,
+    },
+  };
 }

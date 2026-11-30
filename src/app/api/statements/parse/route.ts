@@ -7,10 +7,14 @@ import {
   parseCsvTextToRows,
   parseSpreadsheetStatement,
 } from "@/lib/finance/spreadsheet-statement-parser";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getCurrentPeriod } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const MAX_STATEMENT_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 function extractSpreadsheetRows(buffer: Buffer): {
   sheetName: string;
@@ -43,6 +47,19 @@ function extractSpreadsheetRows(buffer: Buffer): {
 
 export async function handleStatementParseRequest(req: Request) {
   try {
+    if (isSupabaseConfigured()) {
+      const supabase = await createServerSupabaseClient();
+      const {
+        data: { user },
+      } = supabase ? await supabase.auth.getUser() : { data: { user: null } };
+      if (!user) {
+        return NextResponse.json(
+          { error: "Iniciá sesión para importar resúmenes." },
+          { status: 401 }
+        );
+      }
+    }
+
     const contentType = req.headers.get("content-type") ?? "";
     if (!contentType.includes("multipart/form-data")) {
       return NextResponse.json(
@@ -70,6 +87,13 @@ export async function handleStatementParseRequest(req: Request) {
       return NextResponse.json(
         { error: "No se recibió un archivo válido." },
         { status: 400 }
+      );
+    }
+
+    if (file.size > MAX_STATEMENT_FILE_BYTES) {
+      return NextResponse.json(
+        { error: "El archivo supera el máximo permitido de 15 MB." },
+        { status: 413 }
       );
     }
 

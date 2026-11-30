@@ -11,10 +11,10 @@ export default async function HomePage() {
   const hydrated = await loadInitialFinanceData();
 
   let initialData =
-    hydrated && hydrated.workspaces.length > 0 && hydrated.currentUser
+    hydrated && hydrated.mode === "supabase"
       ? {
           ...hydrated,
-          currentUser: hydrated.currentUser,
+          currentUser: hydrated.currentUser!,
         }
       : buildCleanStateSnapshot();
 

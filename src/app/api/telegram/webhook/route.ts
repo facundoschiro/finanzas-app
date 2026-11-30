@@ -6,6 +6,7 @@ import {
 } from "@/lib/finance/budget";
 import { getLatestExchangeRate } from "@/lib/finance/exchange-rate";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
   answerTelegramCallback,
   downloadTelegramFileBase64,
@@ -52,11 +53,13 @@ interface TelegramUpdate {
 
 export async function POST(request: NextRequest) {
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  if (expectedSecret) {
-    const incomingSecret = request.headers.get("x-telegram-bot-api-secret-token");
-    if (incomingSecret !== expectedSecret) {
+  const incomingSecret = request.headers.get("x-telegram-bot-api-secret-token");
+  if (isSupabaseConfigured()) {
+    if (!expectedSecret || incomingSecret !== expectedSecret) {
       return NextResponse.json({ error: "Invalid webhook secret" }, { status: 401 });
     }
+  } else if (expectedSecret && incomingSecret !== expectedSecret) {
+    return NextResponse.json({ error: "Invalid webhook secret" }, { status: 401 });
   }
 
   const admin = createAdminClient();

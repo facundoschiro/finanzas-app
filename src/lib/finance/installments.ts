@@ -3,8 +3,10 @@ import type {
   CreditCard,
   Currency,
   FutureCommitmentPoint,
+  FutureInstallmentReleasePoint,
   Installment,
   InstallmentPlan,
+  ReleasedInstallmentPlanItem,
 } from "@/types/finance";
 
 export function suggestFirstStatementPeriod(
@@ -126,6 +128,114 @@ export function getFutureCardCommitments(params: {
       totalArs: Math.round(totalArs),
       totalUsd: Number((totalArs / (currentFxRate > 0 ? currentFxRate : 1)).toFixed(2)),
       byCard,
+    });
+  }
+
+  return points;
+}
+
+export function getFutureInstallmentReleases(params: {
+  plans: InstallmentPlan[];
+  installments: Installment[];
+  cards: CreditCard[];
+  workspaceId: string;
+  startPeriod: string;
+  monthsCount?: number;
+  currentFxRate: number;
+}): FutureInstallmentReleasePoint[] {
+  const {
+    plans,
+    installments,
+    cards,
+    workspaceId,
+    startPeriod,
+    monthsCount = 12,
+    currentFxRate,
+  } = params;
+
+  const fx = currentFxRate > 0 ? currentFxRate : 1;
+  const cardById = new Map(cards.map((c) => [c.id, c.nombre]));
+
+  const instsByPlan = new Map<string, Installment[]>();
+  for (const inst of installments) {
+    const arr = instsByPlan.get(inst.plan_id);
+    if (arr) arr.push(inst);
+    else instsByPlan.set(inst.plan_id, [inst]);
+  }
+
+  const releasesByPeriod = new Map<string, ReleasedInstallmentPlanItem[]>();
+
+  for (const plan of plans) {
+    if (plan.workspace_id !== workspaceId || plan.cantidad_cuotas <= 1) {
+      continue;
+    }
+
+    const planInsts = instsByPlan.get(plan.id);
+    if (!planInsts || planInsts.length === 0) continue;
+
+    // Última cuota del plan: mayor periodo_resumen y mayor numero_cuota
+    let finalInst = planInsts[0];
+    for (const inst of planInsts) {
+      if (
+        inst.periodo_resumen > finalInst.periodo_resumen ||
+        (inst.periodo_resumen === finalInst.periodo_resumen &&
+          inst.numero_cuota > finalInst.numero_cuota)
+      ) {
+        finalInst = inst;
+      }
+    }
+
+    const ultimaCuotaPeriodo = finalInst.periodo_resumen;
+    if (ultimaCuotaPeriodo < startPeriod) continue;
+
+    const releasePeriod = addMonthsToPeriod(ultimaCuotaPeriodo, 1);
+    const amountArs = convertAmount(
+      finalInst.monto_cuota,
+      plan.moneda as Currency,
+      "ARS",
+      fx
+    );
+    const amountUsd = Number((amountArs / fx).toFixed(2));
+
+    const item: ReleasedInstallmentPlanItem = {
+      planId: plan.id,
+      descripcion: plan.descripcion,
+      cardName: cardById.get(plan.card_id) ?? "Tarjeta",
+      cantidadCuotas: plan.cantidad_cuotas,
+      ultimaCuotaPeriodo,
+      montoMensualOriginal: finalInst.monto_cuota,
+      moneda: plan.moneda as Currency,
+      montoMensualArs: Math.round(amountArs),
+      montoMensualUsd: amountUsd,
+    };
+
+    const existing = releasesByPeriod.get(releasePeriod);
+    if (existing) existing.push(item);
+    else releasesByPeriod.set(releasePeriod, [item]);
+  }
+
+  const points: FutureInstallmentReleasePoint[] = [];
+  let runningArs = 0;
+
+  for (let offset = 1; offset <= monthsCount; offset++) {
+    const periodo = addMonthsToPeriod(startPeriod, offset);
+    const planesFinalizados = (releasesByPeriod.get(periodo) ?? []).sort(
+      (a, b) => b.montoMensualArs - a.montoMensualArs
+    );
+    const liberadoMesArs = planesFinalizados.reduce(
+      (acc, item) => acc + item.montoMensualArs,
+      0
+    );
+    runningArs += liberadoMesArs;
+
+    points.push({
+      periodo,
+      label: formatPeriodLabel(periodo),
+      liberadoMesArs: Math.round(liberadoMesArs),
+      liberadoMesUsd: Number((liberadoMesArs / fx).toFixed(2)),
+      liberadoAcumuladoArs: Math.round(runningArs),
+      liberadoAcumuladoUsd: Number((runningArs / fx).toFixed(2)),
+      planesFinalizados,
     });
   }
 

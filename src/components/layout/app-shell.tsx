@@ -13,6 +13,7 @@ import {
   Home,
   LayoutDashboard,
   ListOrdered,
+  LogOut,
   Menu,
   Moon,
   PiggyBank,
@@ -65,6 +66,7 @@ export function AppShell() {
     closeQuickTxModal,
     lastSuccessToast,
     clearSuccessToast,
+    signOutAccount,
   } = useFinance();
 
   const tab = activeNavTab;
@@ -192,6 +194,28 @@ export function AppShell() {
               {latestRatesMap.OFICIAL.toLocaleString("es-AR")}
             </p>
           </div>
+
+          {state.mode === "supabase" && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-[#f5f4f0]/75 px-3 py-2.5 dark:border-[#1f2735] dark:bg-[#171d29]">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                  {state.currentUser.nombre}
+                </p>
+                <p className="truncate text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                  {state.currentUser.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => signOutAccount()}
+                title="Cerrar sesión"
+                aria-label="Cerrar sesión"
+                className="shrink-0 rounded-lg border border-[#e2dfd6] bg-white p-1.5 text-[#49505b] transition hover:bg-rose-50 hover:text-rose-600 dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#d1d5db] dark:hover:bg-rose-950/50 dark:hover:text-rose-400"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -234,6 +258,16 @@ export function AppShell() {
                     </button>
                   );
                 })}
+                {state.mode === "supabase" && !hasSharedWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() => setTab("settings")}
+                    className="flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-white/80 dark:text-indigo-300 dark:hover:bg-[#171d29]"
+                    title="Crear o unirse a un Fondo Común"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Fondo Común
+                  </button>
+                )}
               </div>
 
               <input
@@ -583,6 +617,40 @@ export function AppShell() {
                 <Banknote className="h-4 w-4" />
                 Arqueo de Efectivo
               </button>
+
+              {state.mode === "supabase" && !hasSharedWorkspace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setTab("settings");
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-3 text-sm font-semibold text-indigo-900 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+                >
+                  <Home className="h-4 w-4" />
+                  Crear / unirse a Fondo Común
+                </button>
+              )}
+
+              {state.mode === "supabase" && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-3.5 py-2.5 dark:border-[#1f2735] dark:bg-[#171d29]">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                      {state.currentUser.nombre}
+                    </p>
+                    <p className="truncate text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                      {state.currentUser.email}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => signOutAccount()}
+                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-800/70 dark:bg-[#11161f] dark:text-rose-300"
+                  >
+                    <LogOut className="h-3.5 w-3.5" /> Salir
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
