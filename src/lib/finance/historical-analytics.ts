@@ -7,6 +7,8 @@ import {
 import type {
   CardStatementOverride,
   Category,
+  CreditCard,
+  Currency,
   HistoricalValuationMode,
   InflationRate,
   Installment,
@@ -15,6 +17,32 @@ import type {
   Transaction,
   Workspace,
 } from "@/types/finance";
+
+export type HistoricalQuadrantKey =
+  | "FIJO_NECESARIO"
+  | "FIJO_EVITABLE"
+  | "VAR_NECESARIO"
+  | "VAR_EVITABLE";
+
+export interface HistoricalExpenseDetailItem {
+  id: string;
+  source: "TRANSACTION" | "INSTALLMENT" | "CARD_TAX";
+  sourceId: string;
+  descripcion: string;
+  periodo: string;
+  fecha: string;
+  montoOriginal: number;
+  moneda: Currency;
+  montoValuado: number;
+  montoUsd: number;
+  categoryId: string;
+  categoryName: string;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  quadrant: HistoricalQuadrantKey;
+  cardName?: string;
+  cuotaLabel?: string;
+}
 
 export interface HistoricalMonthPoint {
   periodo: string;
@@ -57,6 +85,7 @@ export interface HistoricalAnalyticsResult {
   };
   quadrantTotals: Matrix2x2Breakdown;
   categoryTotals: HistoricalCategoryTotal[];
+  expenseItems: HistoricalExpenseDetailItem[];
 }
 
 export function enumeratePeriodsBetween(startPeriod: string, endPeriod: string): string[] {
@@ -103,6 +132,7 @@ export function calculateHistoricalAnalytics(params: {
   plans: InstallmentPlan[];
   installments: Installment[];
   categories: Category[];
+  cards?: CreditCard[];
   statementOverrides?: CardStatementOverride[];
   inflationRates: InflationRate[];
   startPeriod: string;
@@ -116,6 +146,7 @@ export function calculateHistoricalAnalytics(params: {
     plans,
     installments,
     categories,
+    cards = [],
     statementOverrides = [],
     inflationRates,
     startPeriod,
@@ -131,6 +162,9 @@ export function calculateHistoricalAnalytics(params: {
     plans.filter((p) => p.workspace_id === workspace.id).map((p) => [p.id, p])
   );
   const catMap = new Map(categories.map((c) => [c.id, c]));
+  const cardMap = new Map(cards.map((c) => [c.id, c]));
+  const roundVal = (n: number) =>
+    valuationMode === "USD_CONSTANTE" ? Number(n.toFixed(2)) : Math.round(n);
 
   const convertValue = (
     amount: number,
@@ -176,24 +210,41 @@ export function calculateHistoricalAnalytics(params: {
     string,
     { nombre: string; color: string; total: number; totalUsd: number }
   >();
+  const expenseItems: HistoricalExpenseDetailItem[] = [];
   let evitablesUsd = 0;
+
+  const getQuadrantKey = (
+    esFijo: boolean,
+    esNecesario: boolean
+  ): HistoricalQuadrantKey => {
+    if (esNecesario) {
+      return esFijo ? "FIJO_NECESARIO" : "VAR_NECESARIO";
+    }
+    return esFijo ? "FIJO_EVITABLE" : "VAR_EVITABLE";
+  };
 
   const addToCategory = (
     categoryId: string | null,
     val: number,
-    usd: number
-  ) => {
-    const key = categoryId ?? "general";
-    const cat = categoryId ? catMap.get(categoryId) : null;
+    usd: number,
+    specialCardTax = false
+  ): { key: string; nombre: string } => {
+    const key = specialCardTax ? "card_tax" : (categoryId ?? "general");
+    const cat = !specialCardTax && categoryId ? catMap.get(categoryId) : null;
+    const nombre = specialCardTax
+      ? "Impuestos y cargos tarjeta"
+      : (cat?.nombre ?? "General / Otros");
+    const color = specialCardTax ? "#0ea5e9" : (cat?.color ?? "#64748b");
     const prev = categoryAgg.get(key) ?? {
-      nombre: cat?.nombre ?? "General / Otros",
-      color: cat?.color ?? "#64748b",
+      nombre,
+      color,
       total: 0,
       totalUsd: 0,
     };
     prev.total += val;
     prev.totalUsd += usd;
     categoryAgg.set(key, prev);
+    return { key, nombre };
   };
 
   for (const tx of transactions) {
@@ -217,7 +268,24 @@ export function calculateHistoricalAnalytics(params: {
         if (tx.es_fijo) bucket.matrix2x2.fijoEvitable += val;
         else bucket.matrix2x2.variableEvitable += val;
       }
-      addToCategory(tx.category_id, val, usd);
+      const catMeta = addToCategory(tx.category_id, val, usd);
+      expenseItems.push({
+        id: tx.id,
+        source: "TRANSACTION",
+        sourceId: tx.id,
+        descripcion: tx.descripcion,
+        periodo: p,
+        fecha: tx.fecha,
+        montoOriginal: tx.monto,
+        moneda: tx.moneda,
+        montoValuado: roundVal(val),
+        montoUsd: Number(usd.toFixed(2)),
+        categoryId: catMeta.key,
+        categoryName: catMeta.nombre,
+        es_fijo: tx.es_fijo,
+        es_necesario: tx.es_necesario,
+        quadrant: getQuadrantKey(tx.es_fijo, tx.es_necesario),
+      });
     }
   }
 
@@ -237,14 +305,37 @@ export function calculateHistoricalAnalytics(params: {
       rate,
       inst.periodo_resumen
     );
+    const planEsFijo = Boolean(plan.es_fijo);
     bucket.egresos += val;
     if (plan.es_necesario) {
-      bucket.matrix2x2.variableNecesario += val;
+      if (planEsFijo) bucket.matrix2x2.fijoNecesario += val;
+      else bucket.matrix2x2.variableNecesario += val;
     } else {
       evitablesUsd += usd;
-      bucket.matrix2x2.variableEvitable += val;
+      if (planEsFijo) bucket.matrix2x2.fijoEvitable += val;
+      else bucket.matrix2x2.variableEvitable += val;
     }
-    addToCategory(plan.category_id, val, usd);
+    const catMeta = addToCategory(plan.category_id, val, usd);
+    const cardName = cardMap.get(plan.card_id)?.nombre ?? "Tarjeta";
+    expenseItems.push({
+      id: inst.id,
+      source: "INSTALLMENT",
+      sourceId: plan.id,
+      descripcion: plan.descripcion,
+      periodo: inst.periodo_resumen,
+      fecha: plan.fecha_compra,
+      montoOriginal: inst.monto_cuota,
+      moneda: plan.moneda,
+      montoValuado: roundVal(val),
+      montoUsd: Number(usd.toFixed(2)),
+      categoryId: catMeta.key,
+      categoryName: catMeta.nombre,
+      es_fijo: planEsFijo,
+      es_necesario: plan.es_necesario,
+      quadrant: getQuadrantKey(planEsFijo, plan.es_necesario),
+      cardName,
+      cuotaLabel: `${inst.numero_cuota}/${plan.cantidad_cuotas}`,
+    });
   }
 
   for (const ov of statementOverrides) {
@@ -259,7 +350,26 @@ export function calculateHistoricalAnalytics(params: {
     );
     bucket.egresos += val;
     bucket.matrix2x2.fijoNecesario += val;
-    addToCategory(null, val, usd);
+    const catMeta = addToCategory(null, val, usd, true);
+    const cardName = cardMap.get(ov.card_id)?.nombre ?? "Tarjeta";
+    expenseItems.push({
+      id: `tax-${ov.id}`,
+      source: "CARD_TAX",
+      sourceId: ov.id,
+      descripcion: `Impuestos y cargos resumen (${cardName})`,
+      periodo: ov.periodo,
+      fecha: ov.fecha_vencimiento_real ?? `${ov.periodo}-10`,
+      montoOriginal: ov.impuestos_resumen_ars,
+      moneda: "ARS",
+      montoValuado: roundVal(val),
+      montoUsd: Number(usd.toFixed(2)),
+      categoryId: catMeta.key,
+      categoryName: catMeta.nombre,
+      es_fijo: true,
+      es_necesario: true,
+      quadrant: "FIJO_NECESARIO",
+      cardName,
+    });
   }
 
   let totalIngresos = 0;
@@ -271,9 +381,6 @@ export function calculateHistoricalAnalytics(params: {
     variableNecesario: 0,
     variableEvitable: 0,
   };
-
-  const roundVal = (n: number) =>
-    valuationMode === "USD_CONSTANTE" ? Number(n.toFixed(2)) : Math.round(n);
 
   const months: HistoricalMonthPoint[] = periods.map((p) => {
     const b = buckets.get(p)!;
@@ -357,6 +464,12 @@ export function calculateHistoricalAnalytics(params: {
       variableEvitable: roundVal(quadrantTotals.variableEvitable),
     },
     categoryTotals,
+    expenseItems: expenseItems.sort(
+      (a, b) =>
+        b.montoValuado - a.montoValuado ||
+        b.fecha.localeCompare(a.fecha) ||
+        a.id.localeCompare(b.id)
+    ),
   };
 }
 

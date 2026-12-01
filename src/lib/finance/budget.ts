@@ -100,8 +100,14 @@ export function calculateUnifiedBudget(params: {
   };
 
   let ingresosTotales = 0;
+  let ingresosTotalesArs = 0;
+  let ingresosTotalesUsd = 0;
   let ahorroEjecutado = 0;
+  let ahorroEjecutadoArs = 0;
+  let ahorroEjecutadoUsd = 0;
   let egresosTotales = 0;
+  let egresosTotalesArs = 0;
+  let egresosTotalesUsd = 0;
   let necesariosGastado = 0;
   let evitablesGastado = 0;
 
@@ -115,21 +121,29 @@ export function calculateUnifiedBudget(params: {
   const gastosDelMes: UnifiedExpenseItem[] = [];
 
   for (const tx of wsTransactions) {
-    const val = convertForDisplay(tx.monto, tx.moneda, tx.fx_rate_snapshot);
-    const valUsd = toUsd(tx.monto, tx.moneda, tx.fx_rate_snapshot);
+    const safeRate = tx.fx_rate_snapshot > 0 ? tx.fx_rate_snapshot : currentFxRate;
+    const val = convertForDisplay(tx.monto, tx.moneda, safeRate);
+    const valArs = toArs(tx.monto, tx.moneda, safeRate);
+    const valUsd = toUsd(tx.monto, tx.moneda, safeRate);
 
     if (tx.tipo === "INGRESO") {
       ingresosTotales += val;
+      ingresosTotalesArs += valArs;
+      ingresosTotalesUsd += valUsd;
       continue;
     }
 
     if (tx.tipo === "AHORRO") {
       ahorroEjecutado += val;
+      ahorroEjecutadoArs += valArs;
+      ahorroEjecutadoUsd += valUsd;
       continue;
     }
 
     // tipo === 'EGRESO'
     egresosTotales += val;
+    egresosTotalesArs += valArs;
+    egresosTotalesUsd += valUsd;
     if (tx.es_necesario) {
       necesariosGastado += val;
       if (tx.es_fijo) matrix2x2.fijoNecesario += val;
@@ -168,10 +182,13 @@ export function calculateUnifiedBudget(params: {
         ? inst.fx_rate_snapshot
         : currentFxRate;
     const val = convertForDisplay(inst.monto_cuota, plan.moneda, rate);
+    const valArs = toArs(inst.monto_cuota, plan.moneda, rate);
     const valUsd = toUsd(inst.monto_cuota, plan.moneda, rate);
 
     const planEsFijo = Boolean(plan.es_fijo);
     egresosTotales += val;
+    egresosTotalesArs += valArs;
+    egresosTotalesUsd += valUsd;
     if (plan.es_necesario) {
       necesariosGastado += val;
       if (planEsFijo) matrix2x2.fijoNecesario += val;
@@ -186,6 +203,7 @@ export function calculateUnifiedBudget(params: {
     gastosDelMes.push({
       id: inst.id,
       source: "INSTALLMENT",
+      plan_id: plan.id,
       descripcion: `${plan.descripcion} (Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas})`,
       montoOriginal: inst.monto_cuota,
       moneda: plan.moneda,
@@ -216,9 +234,12 @@ export function calculateUnifiedBudget(params: {
     if (!card) continue;
 
     const val = convertForDisplay(ov.impuestos_resumen_ars, "ARS", currentFxRate);
+    const valArs = ov.impuestos_resumen_ars;
     const valUsd = toUsd(ov.impuestos_resumen_ars, "ARS", currentFxRate);
 
     egresosTotales += val;
+    egresosTotalesArs += valArs;
+    egresosTotalesUsd += valUsd;
     necesariosGastado += val;
     matrix2x2.fijoNecesario += val;
 
@@ -265,9 +286,15 @@ export function calculateUnifiedBudget(params: {
     displayCurrency,
     currentFxRate,
     ingresosTotales,
+    ingresosTotalesArs,
+    ingresosTotalesUsd,
     egresosTotales,
+    egresosTotalesArs,
+    egresosTotalesUsd,
     ahorroObjetivo,
     ahorroEjecutado,
+    ahorroEjecutadoArs,
+    ahorroEjecutadoUsd,
     ahorroReservadoParaMargen,
     ahorroPendienteObjetivo,
     tasaAhorroRealPct,
@@ -548,9 +575,19 @@ export function getHistoricalUsdSeries(params: {
   transactions: Transaction[];
   plans: InstallmentPlan[];
   installments: Installment[];
+  statementOverrides?: CardStatementOverride[];
+  endPeriod?: string;
   currentFxRate: number;
 }): HistoricalUsdPoint[] {
-  const { workspaceId, transactions, plans, installments, currentFxRate } = params;
+  const {
+    workspaceId,
+    transactions,
+    plans,
+    installments,
+    statementOverrides = [],
+    endPeriod,
+    currentFxRate,
+  } = params;
   const planMap = new Map(
     plans.filter((p) => p.workspace_id === workspaceId).map((p) => [p.id, p])
   );
@@ -571,8 +608,10 @@ export function getHistoricalUsdSeries(params: {
   for (const tx of transactions) {
     if (tx.workspace_id !== workspaceId) continue;
     const period = getEffectiveTransactionPeriod(tx);
+    if (endPeriod && period > endPeriod) continue;
     const bucket = ensureBucket(period);
-    const usd = toUsd(tx.monto, tx.moneda, tx.fx_rate_snapshot);
+    const safeRate = tx.fx_rate_snapshot > 0 ? tx.fx_rate_snapshot : currentFxRate;
+    const usd = toUsd(tx.monto, tx.moneda, safeRate);
 
     if (tx.tipo === "INGRESO") bucket.ingresosUsd += usd;
     else if (tx.tipo === "AHORRO") bucket.ahorroUsd += usd;
@@ -582,6 +621,7 @@ export function getHistoricalUsdSeries(params: {
   for (const inst of installments) {
     const plan = planMap.get(inst.plan_id);
     if (!plan) continue;
+    if (endPeriod && inst.periodo_resumen > endPeriod) continue;
     const rate =
       inst.estado === "PAGADA" && inst.fx_rate_snapshot
         ? inst.fx_rate_snapshot
@@ -590,14 +630,23 @@ export function getHistoricalUsdSeries(params: {
     bucket.egresosUsd += toUsd(inst.monto_cuota, plan.moneda, rate);
   }
 
+  for (const ov of statementOverrides) {
+    if (ov.workspace_id !== workspaceId || ov.impuestos_resumen_ars <= 0) {
+      continue;
+    }
+    if (endPeriod && ov.periodo > endPeriod) continue;
+    const bucket = ensureBucket(ov.periodo);
+    bucket.egresosUsd += toUsd(ov.impuestos_resumen_ars, "ARS", currentFxRate);
+  }
+
   return Array.from(buckets.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(-8)
     .map(([periodo, data]) => ({
       periodo,
       label: formatPeriodLabel(periodo),
-      ingresosUsd: Math.round(data.ingresosUsd),
-      egresosUsd: Math.round(data.egresosUsd),
-      ahorroUsd: Math.round(data.ahorroUsd),
+      ingresosUsd: Number(data.ingresosUsd.toFixed(2)),
+      egresosUsd: Number(data.egresosUsd.toFixed(2)),
+      ahorroUsd: Number(data.ahorroUsd.toFixed(2)),
     }));
 }

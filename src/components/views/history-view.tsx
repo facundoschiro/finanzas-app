@@ -2,6 +2,8 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  ArrowRight,
+  ChevronRight,
   Flame,
   PiggyBank,
   RefreshCw,
@@ -22,20 +24,33 @@ import {
   YAxis,
 } from "recharts";
 import { ProjectionAndUsdCharts } from "@/components/dashboard/projection-and-usd-charts";
-import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
+import { Badge, Card, CardContent, CardHeader, Modal } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
 import {
   calculateHistoricalAnalytics,
   calculateItemInflationEvolution,
+  type HistoricalQuadrantKey,
 } from "@/lib/finance/historical-analytics";
 import {
   addMonthsToPeriod,
   formatMoney,
+  formatPeriodLabel,
   formatPeriodLong,
 } from "@/lib/utils";
 import type { HistoricalValuationMode } from "@/types/finance";
 
-type RangePreset = "3M" | "6M" | "12M" | "YTD" | "CUSTOM";
+type RangePreset = "1M" | "3M" | "6M" | "12M" | "YTD" | "CUSTOM";
+
+const QUADRANT_LABELS: Record<HistoricalQuadrantKey, string> = {
+  FIJO_NECESARIO: "Fijo Necesario",
+  VAR_NECESARIO: "Variable Necesario",
+  FIJO_EVITABLE: "Fijo Evitable",
+  VAR_EVITABLE: "Variable Evitable",
+};
+
+type InspectedAnalyticsTarget =
+  | { kind: "CATEGORY"; categoryId: string }
+  | { kind: "QUADRANT"; quadrant: HistoricalQuadrantKey };
 
 export function HistoryView() {
   const {
@@ -47,6 +62,9 @@ export function HistoryView() {
     inflationLoading,
     refreshInflationRates,
     upsertInflationRate,
+    updateTransactionCategory,
+    updateInstallmentPlanCategory,
+    navigateToTransactionsWithFilter,
   } = useFinance();
 
   const [preset, setPreset] = useState<RangePreset>("6M");
@@ -56,6 +74,12 @@ export function HistoryView() {
   const [customEnd, setCustomEnd] = useState(selectedPeriod);
   const [valuationMode, setValuationMode] =
     useState<HistoricalValuationMode>("ARS_REAL_HOY");
+  const [showAllCategories, setShowAllCategories] = useState(false);
+  const [inspectedTarget, setInspectedTarget] =
+    useState<InspectedAnalyticsTarget | null>(null);
+  const [quadrantSubCategoryId, setQuadrantSubCategoryId] = useState<string | null>(
+    null
+  );
 
   // Lupita de Inflación
   const [lupitaCategoryId, setLupitaCategoryId] = useState<string>("");
@@ -66,6 +90,12 @@ export function HistoryView() {
       return {
         startPeriod: customStart <= customEnd ? customStart : customEnd,
         endPeriod: customEnd,
+      };
+    }
+    if (preset === "1M") {
+      return {
+        startPeriod: selectedPeriod,
+        endPeriod: selectedPeriod,
       };
     }
     if (preset === "3M") {
@@ -101,6 +131,7 @@ export function HistoryView() {
         plans: state.installmentPlans,
         installments: state.installments,
         categories: state.categories,
+        cards: state.creditCards,
         statementOverrides: state.cardStatementOverrides,
         inflationRates: state.inflationRates,
         startPeriod,
@@ -114,6 +145,7 @@ export function HistoryView() {
       state.installmentPlans,
       state.installments,
       state.categories,
+      state.creditCards,
       state.cardStatementOverrides,
       state.inflationRates,
       startPeriod,
@@ -122,6 +154,112 @@ export function HistoryView() {
       currentFxRate,
     ]
   );
+
+  const catColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of state.categories) map.set(c.id, c.color);
+    map.set("general", "#64748b");
+    map.set("card_tax", "#0ea5e9");
+    return map;
+  }, [state.categories]);
+
+  const inspectedModalData = useMemo(() => {
+    if (!inspectedTarget) return null;
+
+    if (inspectedTarget.kind === "CATEGORY") {
+      const items = analytics.expenseItems.filter(
+        (item) => item.categoryId === inspectedTarget.categoryId
+      );
+      const total = items.reduce((acc, i) => acc + i.montoValuado, 0);
+      const totalUsd = items.reduce((acc, i) => acc + i.montoUsd, 0);
+      const catEntry = analytics.categoryTotals.find(
+        (c) => c.categoryId === inspectedTarget.categoryId
+      );
+      const title =
+        catEntry?.nombre ??
+        (inspectedTarget.categoryId === "card_tax"
+          ? "Impuestos y cargos tarjeta"
+          : inspectedTarget.categoryId === "general"
+            ? "General / Otros"
+            : state.categories.find((c) => c.id === inspectedTarget.categoryId)
+                ?.nombre ?? "Categoría");
+
+      return {
+        kind: "CATEGORY" as const,
+        categoryId: inspectedTarget.categoryId,
+        title,
+        total,
+        totalUsd,
+        pctDelGasto:
+          analytics.totals.egresos > 0
+            ? Number(((total / analytics.totals.egresos) * 100).toFixed(1))
+            : 0,
+        categories: [] as Array<{
+          categoryId: string;
+          nombre: string;
+          color: string;
+          total: number;
+          pct: number;
+        }>,
+        visibleItems: items,
+        totalItemsCount: items.length,
+      };
+    }
+
+    const qItems = analytics.expenseItems.filter(
+      (item) => item.quadrant === inspectedTarget.quadrant
+    );
+    const total = qItems.reduce((acc, i) => acc + i.montoValuado, 0);
+    const totalUsd = qItems.reduce((acc, i) => acc + i.montoUsd, 0);
+    const byCategory = new Map<
+      string,
+      { categoryId: string; nombre: string; color: string; total: number }
+    >();
+    for (const item of qItems) {
+      const prev = byCategory.get(item.categoryId) ?? {
+        categoryId: item.categoryId,
+        nombre: item.categoryName,
+        color: catColorMap.get(item.categoryId) ?? "#64748b",
+        total: 0,
+      };
+      prev.total += item.montoValuado;
+      byCategory.set(item.categoryId, prev);
+    }
+
+    const categories = Array.from(byCategory.values())
+      .map((c) => ({
+        ...c,
+        pct: total > 0 ? Math.round((c.total / total) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const visibleItems = quadrantSubCategoryId
+      ? qItems.filter((item) => item.categoryId === quadrantSubCategoryId)
+      : qItems;
+
+    return {
+      kind: "QUADRANT" as const,
+      quadrant: inspectedTarget.quadrant,
+      title: QUADRANT_LABELS[inspectedTarget.quadrant],
+      total,
+      totalUsd,
+      pctDelGasto:
+        analytics.totals.egresos > 0
+          ? Number(((total / analytics.totals.egresos) * 100).toFixed(1))
+          : 0,
+      categories,
+      visibleItems,
+      totalItemsCount: qItems.length,
+    };
+  }, [
+    inspectedTarget,
+    quadrantSubCategoryId,
+    analytics.expenseItems,
+    analytics.categoryTotals,
+    analytics.totals.egresos,
+    state.categories,
+    catColorMap,
+  ]);
 
   const lupita = useMemo(
     () =>
@@ -175,6 +313,7 @@ export function HistoryView() {
           <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap sm:gap-2">
             {(
               [
+                { id: "1M", label: "1 mes" },
                 { id: "3M", label: "3 meses" },
                 { id: "6M", label: "6 meses" },
                 { id: "12M", label: "12 meses" },
@@ -261,9 +400,15 @@ export function HistoryView() {
         <span>
           Ventana:{" "}
           <strong className="text-[#111318] dark:text-[#f3f4f6]">
-            {formatPeriodLong(startPeriod)} → {formatPeriodLong(endPeriod)}
+            {startPeriod === endPeriod
+              ? formatPeriodLong(startPeriod)
+              : `${formatPeriodLong(startPeriod)} → ${formatPeriodLong(endPeriod)}`}
           </strong>{" "}
-          ({analytics.months.length} meses) · Valuación:{" "}
+          (
+          {analytics.months.length === 1
+            ? "1 mes"
+            : `${analytics.months.length} meses`}
+          ) · Valuación:{" "}
           <strong className="text-[#111318] dark:text-[#f3f4f6]">
             {valuationMode === "ARS_REAL_HOY"
               ? `Pesos ajustados al poder de compra de ${formatPeriodLong(endPeriod)}`
@@ -403,39 +548,88 @@ export function HistoryView() {
         <Card className="lg:col-span-5">
           <CardHeader>
             <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
-              En qué se fue el dinero ({analytics.months.length} meses)
+              En qué se fue el dinero (
+              {analytics.months.length === 1
+                ? "1 mes"
+                : `${analytics.months.length} meses`}
+              )
             </h3>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-2 gap-2.5 text-xs">
-              {[
-                { label: "Fijo Necesario", val: analytics.quadrantTotals.fijoNecesario },
-                { label: "Variable Necesario", val: analytics.quadrantTotals.variableNecesario },
-                { label: "Fijo Evitable", val: analytics.quadrantTotals.fijoEvitable },
-                { label: "Variable Evitable", val: analytics.quadrantTotals.variableEvitable },
-              ].map((q) => (
-                <div
-                  key={q.label}
-                  className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]"
+              {(
+                [
+                  {
+                    key: "FIJO_NECESARIO" as HistoricalQuadrantKey,
+                    label: "Fijo Necesario",
+                    val: analytics.quadrantTotals.fijoNecesario,
+                  },
+                  {
+                    key: "VAR_NECESARIO" as HistoricalQuadrantKey,
+                    label: "Variable Necesario",
+                    val: analytics.quadrantTotals.variableNecesario,
+                  },
+                  {
+                    key: "FIJO_EVITABLE" as HistoricalQuadrantKey,
+                    label: "Fijo Evitable",
+                    val: analytics.quadrantTotals.fijoEvitable,
+                  },
+                  {
+                    key: "VAR_EVITABLE" as HistoricalQuadrantKey,
+                    label: "Variable Evitable",
+                    val: analytics.quadrantTotals.variableEvitable,
+                  },
+                ] as const
+              ).map((q) => (
+                <button
+                  key={q.key}
+                  type="button"
+                  onClick={() => {
+                    setQuadrantSubCategoryId(null);
+                    setInspectedTarget({ kind: "QUADRANT", quadrant: q.key });
+                  }}
+                  className="group cursor-pointer rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-left transition hover:border-[#111318]/40 hover:bg-white dark:border-[#1f2735] dark:bg-[#171d29] dark:hover:border-slate-500 dark:hover:bg-[#1b2230]"
                 >
-                  <span className="text-[11px] font-medium text-[#747b88] dark:text-[#9ca3af]">
-                    {q.label}
-                  </span>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-medium text-[#747b88] dark:text-[#9ca3af]">
+                      {q.label}
+                    </span>
+                    <ChevronRight className="h-3 w-3 text-[#747b88] opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100 dark:text-[#9ca3af]" />
+                  </div>
                   <p className="font-mono-num mt-1 text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
                     {formatMoney(q.val, cur)}
                   </p>
-                </div>
+                </button>
               ))}
             </div>
 
-            <div className="space-y-2 border-t border-[#e2dfd6] pt-3 dark:border-[#1f2735]">
-              {analytics.categoryTotals.slice(0, 5).map((cat) => (
-                <div key={cat.categoryId} className="space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-[#111318] dark:text-[#f3f4f6]">
-                      {cat.nombre}
+            <div className="space-y-1 border-t border-[#e2dfd6] pt-3 dark:border-[#1f2735]">
+              {(showAllCategories
+                ? analytics.categoryTotals
+                : analytics.categoryTotals.slice(0, 5)
+              ).map((cat) => (
+                <button
+                  key={cat.categoryId}
+                  type="button"
+                  onClick={() => {
+                    setQuadrantSubCategoryId(null);
+                    setInspectedTarget({
+                      kind: "CATEGORY",
+                      categoryId: cat.categoryId,
+                    });
+                  }}
+                  className="group -mx-1.5 flex w-[calc(100%+0.75rem)] cursor-pointer flex-col gap-1 rounded-lg px-1.5 py-1.5 text-left text-xs transition hover:bg-[#faf9f6] dark:hover:bg-[#171d29]"
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-[#111318] dark:text-[#f3f4f6]">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: cat.color }}
+                      />
+                      <span className="truncate">{cat.nombre}</span>
+                      <ChevronRight className="h-3 w-3 shrink-0 text-[#747b88] opacity-0 transition group-hover:opacity-100 dark:text-[#9ca3af]" />
                     </span>
-                    <span className="font-mono-num text-[#49505b] dark:text-[#d1d5db]">
+                    <span className="font-mono-num shrink-0 text-[#49505b] dark:text-[#d1d5db]">
                       {formatMoney(cat.total, cur)} ({cat.pctDelGasto}%)
                     </span>
                   </div>
@@ -448,8 +642,20 @@ export function HistoryView() {
                       }}
                     />
                   </div>
-                </div>
+                </button>
               ))}
+
+              {analytics.categoryTotals.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllCategories((v) => !v)}
+                  className="mt-1 text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                >
+                  {showAllCategories
+                    ? "Ver top 5"
+                    : `Ver todas (${analytics.categoryTotals.length})`}
+                </button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -655,6 +861,242 @@ export function HistoryView() {
 
       {/* GRÁFICOS DE CUOTAS FUTURAS (12 MESES) Y EVOLUCIÓN EN USD CONSTANTES */}
       <ProjectionAndUsdCharts />
+
+      {/* MODAL DETALLE DE CATEGORÍA O CUADRANTE 2×2 */}
+      <Modal
+        open={Boolean(inspectedModalData)}
+        onClose={() => {
+          setInspectedTarget(null);
+          setQuadrantSubCategoryId(null);
+        }}
+        title={inspectedModalData?.title ?? ""}
+        subtitle={
+          inspectedModalData
+            ? `${startPeriod === endPeriod ? formatPeriodLong(startPeriod) : `${formatPeriodLong(startPeriod)} → ${formatPeriodLong(endPeriod)}`} · ${inspectedModalData.totalItemsCount} ítems`
+            : undefined
+        }
+        maxWidthClass="sm:max-w-2xl"
+      >
+        {inspectedModalData && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3.5 dark:border-[#1f2735] dark:bg-[#171d29]">
+              <div>
+                <span className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  Total acumulado
+                </span>
+                <p className="font-mono-num text-xl font-bold text-[#111318] dark:text-[#f3f4f6]">
+                  {formatMoney(inspectedModalData.total, cur)}
+                </p>
+              </div>
+              <div className="text-right">
+                <Badge variant="default">
+                  {inspectedModalData.pctDelGasto}% del gasto
+                </Badge>
+                {cur === "ARS" && (
+                  <p className="font-mono-num mt-1 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                    ≈ {formatMoney(inspectedModalData.totalUsd, "USD")}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {inspectedModalData.kind === "QUADRANT" &&
+              inspectedModalData.categories.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                      Composición por categoría
+                    </p>
+                    {quadrantSubCategoryId && (
+                      <button
+                        type="button"
+                        onClick={() => setQuadrantSubCategoryId(null)}
+                        className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                      >
+                        Ver todas
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    {inspectedModalData.categories.map((c) => {
+                      const active = quadrantSubCategoryId === c.categoryId;
+                      return (
+                        <button
+                          key={c.categoryId}
+                          type="button"
+                          onClick={() =>
+                            setQuadrantSubCategoryId((prev) =>
+                              prev === c.categoryId ? null : c.categoryId
+                            )
+                          }
+                          className={`flex w-full cursor-pointer flex-col gap-1 rounded-lg border px-2 py-1.5 text-left text-xs transition ${
+                            active
+                              ? "border-indigo-400 bg-indigo-50/70 dark:border-indigo-500 dark:bg-indigo-950/35"
+                              : "border-transparent hover:bg-[#faf9f6] dark:hover:bg-[#171d29]"
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <span className="font-medium text-[#111318] dark:text-[#f3f4f6]">
+                              {c.nombre}
+                            </span>
+                            <span className="font-mono-num text-[#49505b] dark:text-[#d1d5db]">
+                              {formatMoney(c.total, cur)} ({c.pct}%)
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eceae3] dark:bg-[#171d29]">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${Math.min(100, c.pct)}%`,
+                                backgroundColor: c.color,
+                              }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                  Gastos incluidos ({inspectedModalData.visibleItems.length})
+                </p>
+                {inspectedModalData.kind === "QUADRANT" &&
+                  quadrantSubCategoryId && (
+                    <span className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                      Filtrado por{" "}
+                      {inspectedModalData.categories.find(
+                        (c) => c.categoryId === quadrantSubCategoryId
+                      )?.nombre ?? "categoría"}
+                    </span>
+                  )}
+              </div>
+
+              {inspectedModalData.visibleItems.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#e2dfd6] p-4 text-center text-xs text-[#747b88] dark:border-[#2a3446] dark:text-[#9ca3af]">
+                  No quedaron gastos en esta categoría en el rango seleccionado.
+                </p>
+              ) : (
+                <div className="max-h-72 divide-y divide-[#e2dfd6] overflow-y-auto rounded-xl border border-[#e2dfd6] dark:divide-[#1f2735] dark:border-[#1f2735]">
+                  {inspectedModalData.visibleItems.map((item) => {
+                    const showOriginal =
+                      item.moneda !== cur || valuationMode === "ARS_REAL_HOY";
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex flex-col gap-2 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                              {item.descripcion}
+                            </p>
+                            {item.cuotaLabel && (
+                              <Badge variant="indigo">
+                                Cuota {item.cuotaLabel}
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                            {item.fecha} · {formatPeriodLabel(item.periodo)}
+                            {item.cardName ? ` · ${item.cardName}` : ""}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 sm:justify-end">
+                          {(item.source === "TRANSACTION" ||
+                            item.source === "INSTALLMENT") && (
+                            <select
+                              aria-label={`Categoría de ${item.descripcion}`}
+                              value={
+                                item.categoryId === "general"
+                                  ? ""
+                                  : item.categoryId
+                              }
+                              onChange={(e) => {
+                                const nextCatId = e.target.value || null;
+                                if (item.source === "TRANSACTION") {
+                                  void updateTransactionCategory(
+                                    item.sourceId,
+                                    nextCatId
+                                  );
+                                } else {
+                                  void updateInstallmentPlanCategory(
+                                    item.sourceId,
+                                    nextCatId
+                                  );
+                                }
+                              }}
+                              className="max-w-[165px] rounded-lg border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1 text-[11px] font-medium text-[#111318] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                            >
+                              <option value="">General / Otros</option>
+                              {state.categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.nombre}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <div className="shrink-0 text-right">
+                            <p className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                              {formatMoney(item.montoValuado, cur)}
+                            </p>
+                            {showOriginal && (
+                              <p className="font-mono-num text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                                orig. {formatMoney(item.montoOriginal, item.moneda)}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {startPeriod === endPeriod &&
+              endPeriod === selectedPeriod &&
+              !(
+                inspectedModalData.kind === "CATEGORY" &&
+                inspectedModalData.categoryId === "card_tax"
+              ) &&
+              quadrantSubCategoryId !== "card_tax" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const catTarget =
+                      inspectedModalData.kind === "CATEGORY"
+                        ? inspectedModalData.categoryId
+                        : quadrantSubCategoryId;
+                    const normalizedCategory = !catTarget
+                      ? "ALL"
+                      : catTarget === "general"
+                        ? "GENERAL"
+                        : catTarget;
+                    const quadrantTarget =
+                      inspectedModalData.kind === "QUADRANT"
+                        ? inspectedModalData.quadrant
+                        : "ALL";
+                    setInspectedTarget(null);
+                    setQuadrantSubCategoryId(null);
+                    navigateToTransactionsWithFilter({
+                      quadrant: quadrantTarget,
+                      category: normalizedCategory,
+                    });
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#111318] py-2.5 text-xs font-semibold text-white hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
+                >
+                  Ver en pestaña Movimientos <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

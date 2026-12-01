@@ -5,6 +5,7 @@ import {
   getLatestRatesMap,
 } from "@/lib/finance/exchange-rate";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getTodayIso } from "@/lib/utils";
 
 export async function GET() {
@@ -16,6 +17,20 @@ export async function GET() {
       await admin
         .from("exchange_rates")
         .upsert(liveRates, { onConflict: "fecha,tipo" });
+    } else if (liveRates.length > 0) {
+      try {
+        const sb = await createServerSupabaseClient();
+        const {
+          data: { user },
+        } = (await sb?.auth.getUser()) ?? { data: { user: null } };
+        if (sb && user) {
+          await sb.rpc("upsert_daily_exchange_rates", {
+            p_rates: liveRates,
+          });
+        }
+      } catch {
+        // Ignorar errores de persistencia si la sesión no tiene 2FA aún o está en demo
+      }
     }
 
     const ratesMap =

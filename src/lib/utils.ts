@@ -13,12 +13,13 @@ export function formatMoney(
 ): string {
   const safeAmount = Number.isFinite(amount) ? amount : 0;
   if (currency === "USD") {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: "USD",
+    const absAmount = Math.abs(safeAmount);
+    const formatted = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: compact ? 0 : 2,
       maximumFractionDigits: compact ? 0 : 2,
-      notation: compact && Math.abs(safeAmount) >= 10000 ? "compact" : "standard",
-    }).format(safeAmount);
+      notation: compact && absAmount >= 10000 ? "compact" : "standard",
+    }).format(absAmount);
+    return `${safeAmount < 0 ? "-" : ""}U$S\u00A0${formatted}`;
   }
   return new Intl.NumberFormat("es-AR", {
     style: "currency",

@@ -71,12 +71,13 @@ export function getMovementRowAmountArs(
   return row.ov.impuestos_resumen_ars;
 }
 
-/** Filtra y ordena los movimientos unificados del período según búsqueda, tipo, cuadrante, moneda y criterio elegido. */
+/** Filtra y ordena los movimientos unificados del período según búsqueda, tipo, cuadrante, categoría, moneda y criterio elegido. */
 export function filterAndSortMovementRows(params: {
   rows: UnifiedMovementRow[];
   search: string;
   tipoFilter: MovementTipoFilter;
   quadrant: MovementQuadrantFilter;
+  categoryFilter?: string;
   currencyFilter: "ALL" | "ARS" | "USD";
   sortBy: MovementSortOption;
   currentFxRate: number;
@@ -86,6 +87,7 @@ export function filterAndSortMovementRows(params: {
     search,
     tipoFilter,
     quadrant,
+    categoryFilter = "ALL",
     currencyFilter,
     sortBy,
     currentFxRate,
@@ -99,6 +101,7 @@ export function filterAndSortMovementRows(params: {
         ? {
             tipo: row.tx.tipo,
             moneda: row.tx.moneda,
+            categoryId: row.tx.category_id,
             es_fijo: row.tx.es_fijo,
             es_necesario: row.tx.es_necesario,
             searchText: row.tx.descripcion.toLowerCase(),
@@ -107,6 +110,7 @@ export function filterAndSortMovementRows(params: {
           ? {
               tipo: "EGRESO" as TransactionType,
               moneda: row.plan.moneda,
+              categoryId: row.plan.category_id,
               es_fijo: Boolean(row.plan.es_fijo),
               es_necesario: row.plan.es_necesario,
               searchText: `${row.plan.descripcion} ${row.cardName}`.toLowerCase(),
@@ -114,6 +118,7 @@ export function filterAndSortMovementRows(params: {
           : {
               tipo: "EGRESO" as TransactionType,
               moneda: "ARS" as const,
+              categoryId: null as string | null,
               es_fijo: true,
               es_necesario: true,
               searchText: `impuestos y cargos resumen ${row.cardName}`.toLowerCase(),
@@ -125,6 +130,12 @@ export function filterAndSortMovementRows(params: {
       if (!isMultiInstallmentRow(row)) return false;
     } else if (tipoFilter !== "ALL" && meta.tipo !== tipoFilter) {
       return false;
+    }
+
+    if (categoryFilter === "GENERAL") {
+      if (row.kind === "CARD_TAX" || meta.categoryId !== null) return false;
+    } else if (categoryFilter !== "ALL") {
+      if (row.kind === "CARD_TAX" || meta.categoryId !== categoryFilter) return false;
     }
 
     if (currencyFilter !== "ALL" && meta.moneda !== currencyFilter) return false;

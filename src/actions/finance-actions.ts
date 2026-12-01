@@ -8,7 +8,11 @@ import {
   calculateUnifiedBudget,
   toArs,
 } from "@/lib/finance/budget";
-import { getLatestExchangeRate } from "@/lib/finance/exchange-rate";
+import {
+  DEFAULT_FALLBACK_RATES,
+  fetchDolarApiRates,
+  getLatestExchangeRate,
+} from "@/lib/finance/exchange-rate";
 import {
   normalizeCategoryNameKey,
   parseAndValidateLocalBackup,
@@ -54,6 +58,43 @@ async function getAuthenticatedSupabase() {
   return { supabase, user };
 }
 
+type AuthenticatedSupabaseClient = NonNullable<
+  Awaited<ReturnType<typeof createServerSupabaseClient>>
+>;
+
+async function loadOrFetchExchangeRates(
+  supabase: AuthenticatedSupabaseClient,
+  limit = 60
+): Promise<ExchangeRate[]> {
+  const { data } = await supabase
+    .from("exchange_rates")
+    .select("*")
+    .order("fecha", { ascending: false })
+    .limit(limit);
+
+  if (data && data.length > 0) {
+    return data as ExchangeRate[];
+  }
+
+  try {
+    const liveRates = await fetchDolarApiRates();
+    if (liveRates.length > 0) {
+      try {
+        await supabase.rpc("upsert_daily_exchange_rates", {
+          p_rates: liveRates,
+        });
+      } catch {
+        // Ignorar si falla persistencia RPC
+      }
+      return liveRates;
+    }
+  } catch {
+    // Si DolarApi falla, devolvemos vacío para que opere el fallback
+  }
+
+  return [];
+}
+
 export async function createTransactionAction(input: {
   workspace_id: string;
   tipo: TransactionType;
@@ -76,13 +117,9 @@ export async function createTransactionAction(input: {
     return { ok: false, mode: "demo" as const };
   }
 
-  const [{ data: ws }, { data: rates }, { data: rules }] = await Promise.all([
+  const [{ data: ws }, rates, { data: rules }] = await Promise.all([
     supabase.from("workspaces").select("*").eq("id", input.workspace_id).single(),
-    supabase
-      .from("exchange_rates")
-      .select("*")
-      .order("fecha", { ascending: false })
-      .limit(30),
+    loadOrFetchExchangeRates(supabase, 30),
     supabase.from("keyword_rules").select("*").eq("workspace_id", input.workspace_id),
   ]);
 
@@ -91,7 +128,7 @@ export async function createTransactionAction(input: {
     typeof input.fx_rate_snapshot === "number" && input.fx_rate_snapshot > 0
       ? input.fx_rate_snapshot
       : getLatestExchangeRate(
-          (rates ?? []) as ExchangeRate[],
+          rates,
           workspace?.tipo_dolar_referencia ?? "MEP",
           input.fecha
         );
@@ -215,14 +252,14 @@ export async function createSharedContributionAction(input: {
   if (!supabase || !user) return { ok: false, mode: "demo" as const };
 
   const fecha = input.fecha ?? getTodayIso();
-  const [{ data: sharedWs }, { data: rates }, { data: prof }] = await Promise.all([
+  const [{ data: sharedWs }, rates, { data: prof }] = await Promise.all([
     supabase.from("workspaces").select("*").eq("id", input.sharedWorkspaceId).single(),
-    supabase.from("exchange_rates").select("*").order("fecha", { ascending: false }).limit(20),
+    loadOrFetchExchangeRates(supabase, 20),
     supabase.from("profiles").select("nombre").eq("id", user.id).single(),
   ]);
 
   const rate = getLatestExchangeRate(
-    (rates ?? []) as ExchangeRate[],
+    rates,
     (sharedWs as Workspace | null)?.tipo_dolar_referencia ?? "MEP",
     fecha
   );
@@ -300,9 +337,9 @@ export async function reconcileCashWalletAction(input: {
   const { supabase, user } = await getAuthenticatedSupabase();
   if (!supabase || !user) return { ok: false, mode: "demo" as const };
 
-  const [{ data: txs }, { data: rates }, { data: ws }] = await Promise.all([
+  const [{ data: txs }, rates, { data: ws }] = await Promise.all([
     supabase.from("transactions").select("*").eq("workspace_id", input.workspaceId),
-    supabase.from("exchange_rates").select("*").order("fecha", { ascending: false }).limit(20),
+    loadOrFetchExchangeRates(supabase, 20),
     supabase.from("workspaces").select("*").eq("id", input.workspaceId).single(),
   ]);
 
@@ -321,7 +358,7 @@ export async function reconcileCashWalletAction(input: {
 
   const today = getTodayIso();
   const rate = getLatestExchangeRate(
-    (rates ?? []) as ExchangeRate[],
+    rates,
     (ws as Workspace)?.tipo_dolar_referencia ?? "MEP",
     today
   );
@@ -374,7 +411,7 @@ export async function createInstallmentPlanAction(input: {
   const { supabase, user } = await getAuthenticatedSupabase();
   if (!supabase || !user) return { ok: false, mode: "demo" as const };
 
-  const [{ data: card }, { data: ws }, { data: rates }] = await Promise.all([
+  const [{ data: card }, { data: ws }, rates] = await Promise.all([
     supabase.from("credit_cards").select("*").eq("id", input.card_id).single(),
     supabase
       .from("workspaces")
@@ -382,12 +419,8 @@ export async function createInstallmentPlanAction(input: {
       .eq("id", input.workspace_id)
       .single(),
     input.markPriorPaidBeforePeriod
-      ? supabase
-          .from("exchange_rates")
-          .select("*")
-          .order("fecha", { ascending: false })
-          .limit(20)
-      : Promise.resolve({ data: [] }),
+      ? loadOrFetchExchangeRates(supabase, 20)
+      : Promise.resolve([] as ExchangeRate[]),
   ]);
 
   const firstPeriod =
@@ -433,7 +466,7 @@ export async function createInstallmentPlanAction(input: {
 
   const sealedRate = input.markPriorPaidBeforePeriod
     ? getLatestExchangeRate(
-        (rates ?? []) as ExchangeRate[],
+        rates,
         (ws as { tipo_dolar_referencia?: ExchangeRateType } | null)
           ?.tipo_dolar_referencia ?? "MEP",
         input.fecha_compra
@@ -483,13 +516,13 @@ export async function markStatementPaidAction(input: {
   const { supabase, user } = await getAuthenticatedSupabase();
   if (!supabase || !user) return { ok: false, mode: "demo" as const };
 
-  const [{ data: plans }, { data: rates }] = await Promise.all([
+  const [{ data: plans }, rates] = await Promise.all([
     supabase
       .from("installment_plans")
       .select("id")
       .eq("workspace_id", input.workspaceId)
       .eq("card_id", input.cardId),
-    supabase.from("exchange_rates").select("*").order("fecha", { ascending: false }).limit(20),
+    loadOrFetchExchangeRates(supabase, 20),
   ]);
 
   const planIds = (plans ?? []).map((p) => p.id);
@@ -497,7 +530,7 @@ export async function markStatementPaidAction(input: {
 
   const today = getTodayIso();
   const sealedRate = getLatestExchangeRate(
-    (rates ?? []) as ExchangeRate[],
+    rates,
     input.dolarTipo,
     today
   );
@@ -719,6 +752,7 @@ export async function importReconciledStatementAction(input: {
   period: string;
   closingDate?: string | null;
   dueDate?: string | null;
+  fallbackFxRate?: number;
   newLines: ImportStatementLineInput[];
   taxLines: ImportStatementLineInput[];
 }) {
@@ -762,18 +796,14 @@ export async function importReconciledStatementAction(input: {
     };
   }
 
-  const [{ data: wsData, error: wsError }, { data: ratesData }, { data: overrideData }] =
+  const [{ data: wsData, error: wsError }, rates, { data: overrideData }] =
     await Promise.all([
       supabase
         .from("workspaces")
         .select("*")
         .eq("id", input.workspaceId)
         .single(),
-      supabase
-        .from("exchange_rates")
-        .select("*")
-        .order("fecha", { ascending: false })
-        .limit(60),
+      loadOrFetchExchangeRates(supabase, 60),
       cardId
         ? supabase
             .from("card_statement_overrides")
@@ -792,11 +822,19 @@ export async function importReconciledStatementAction(input: {
   }
 
   const workspace = wsData as Workspace;
-  const rates = (ratesData ?? []) as ExchangeRate[];
   const refRateType = workspace.tipo_dolar_referencia ?? "MEP";
   const isShared = workspace.tipo === "SHARED";
   const fallbackDate = `${input.period}-10`;
-  const latestFx = getLatestExchangeRate(rates, refRateType, fallbackDate);
+  const resolveRate = (fecha?: string) => {
+    if (rates.length > 0) {
+      return getLatestExchangeRate(rates, refRateType, fecha);
+    }
+    if (typeof input.fallbackFxRate === "number" && input.fallbackFxRate > 0) {
+      return input.fallbackFxRate;
+    }
+    return DEFAULT_FALLBACK_RATES[refRateType];
+  };
+  const latestFx = resolveRate(fallbackDate);
 
   const planSpecs: Array<{
     line: ImportStatementLineInput;
@@ -893,7 +931,7 @@ export async function importReconciledStatementAction(input: {
     insertedPlans.forEach((plan, idx) => {
       const spec = planSpecs[idx];
       if (!spec) return;
-      const sealedRate = getLatestExchangeRate(rates, refRateType, spec.fechaCompra);
+      const sealedRate = resolveRate(spec.fechaCompra);
       const generated = generateInstallments(plan, spec.firstPeriod);
       for (const inst of generated) {
         const isPriorPaid = inst.periodo_resumen < input.period;
@@ -930,7 +968,7 @@ export async function importReconciledStatementAction(input: {
   if (txSpecs.length > 0) {
     const txRows = txSpecs.map((line) => {
       const fecha = sanitizeIsoDate(line.fecha, fallbackDate);
-      const fxRate = getLatestExchangeRate(rates, refRateType, fecha);
+      const fxRate = resolveRate(fecha);
       const tipo = line.tipo === "INGRESO" || line.tipo === "AHORRO" ? line.tipo : "EGRESO";
       const origen = isShared ? "BOLSILLO_PERSONAL" : null;
       const modo = isShared

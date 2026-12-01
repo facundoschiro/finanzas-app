@@ -47,12 +47,17 @@ export function KpiAndChartsSection() {
     setActiveNavTab,
     addTransaction,
     toggleTransactionNecesario,
-    navigateToTransactionsWithQuadrant,
+    updateTransactionCategory,
+    updateInstallmentPlanCategory,
+    navigateToTransactionsWithFilter,
     state,
   } = useFinance();
 
   const [inspectedQuadrant, setInspectedQuadrant] =
     useState<MatrixQuadrantId | null>(null);
+  const [inspectedCategoryKey, setInspectedCategoryKey] = useState<string | null>(
+    null
+  );
   const [confirmingSavings, setConfirmingSavings] = useState(false);
 
   // Estado del Simulador de "Ajuste de Cinturón" para el próximo mes
@@ -174,17 +179,19 @@ export function KpiAndChartsSection() {
 
     const byCategory = new Map<
       string,
-      { name: string; color: string; total: number }
+      { key: string; name: string; color: string; total: number }
     >();
     for (const item of items) {
       const cat = item.category_id ? catMap.get(item.category_id) : null;
-      const key = item.category_id ?? "general";
+      const key =
+        item.source === "CARD_TAX" ? "card_tax" : (item.category_id ?? "general");
       const prev = byCategory.get(key) ?? {
+        key,
         name:
           item.source === "CARD_TAX"
             ? "Impuestos y cargos tarjeta"
             : cat?.nombre ?? "General / Otros",
-        color: cat?.color ?? "#64748b",
+        color: item.source === "CARD_TAX" ? "#0ea5e9" : (cat?.color ?? "#64748b"),
         total: 0,
       };
       prev.total += item.montoEnMonedaBase;
@@ -198,10 +205,25 @@ export function KpiAndChartsSection() {
       }))
       .sort((a, b) => b.total - a.total);
 
+    const visibleItems = inspectedCategoryKey
+      ? items.filter(
+          (item) =>
+            (item.source === "CARD_TAX"
+              ? "card_tax"
+              : (item.category_id ?? "general")) === inspectedCategoryKey
+        )
+      : items;
+
     const meta = matrixQuadrants.find((q) => q.id === inspectedQuadrant)!;
 
-    return { meta, items, total, totalUsd, categories };
-  }, [inspectedQuadrant, budgetSummary.gastosDelMes, catMap, matrixQuadrants]);
+    return { meta, items, visibleItems, total, totalUsd, categories };
+  }, [
+    inspectedQuadrant,
+    inspectedCategoryKey,
+    budgetSummary.gastosDelMes,
+    catMap,
+    matrixQuadrants,
+  ]);
 
   // Bloques del nuevo Simulador de Ajuste de Cinturón (próximo mes)
   const beltSimulator = useMemo(() => {
@@ -523,12 +545,9 @@ export function KpiAndChartsSection() {
                   <p className="font-mono-num text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                     ≈{" "}
                     {formatMoney(
-                      convertAmount(
-                        budgetSummary.ingresosTotales,
-                        cur,
-                        oppositeCur,
-                        currentFxRate
-                      ),
+                      oppositeCur === "USD"
+                        ? budgetSummary.ingresosTotalesUsd
+                        : budgetSummary.ingresosTotalesArs,
                       oppositeCur
                     )}
                   </p>
@@ -551,12 +570,9 @@ export function KpiAndChartsSection() {
                   <p className="font-mono-num text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                     ≈{" "}
                     {formatMoney(
-                      convertAmount(
-                        budgetSummary.egresosTotales,
-                        cur,
-                        oppositeCur,
-                        currentFxRate
-                      ),
+                      oppositeCur === "USD"
+                        ? budgetSummary.egresosTotalesUsd
+                        : budgetSummary.egresosTotalesArs,
                       oppositeCur
                     )}{" "}
                     (incl. cuotas)
@@ -919,7 +935,10 @@ export function KpiAndChartsSection() {
                 <button
                   key={q.id}
                   type="button"
-                  onClick={() => setInspectedQuadrant(q.id)}
+                  onClick={() => {
+                    setInspectedCategoryKey(null);
+                    setInspectedQuadrant(q.id);
+                  }}
                   className={`group flex cursor-pointer flex-col justify-between rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-left transition hover:border-[#111318]/40 hover:bg-white sm:p-3.5 dark:border-[#1f2735] dark:bg-[#171d29] dark:hover:border-slate-500 dark:hover:bg-[#1b2230] ${q.accentBorder}`}
                 >
                   <div className="w-full">
@@ -963,7 +982,10 @@ export function KpiAndChartsSection() {
       {/* POPUP DE INSPECCIÓN DE CUADRANTE 2×2 */}
       <Modal
         open={Boolean(inspectedData)}
-        onClose={() => setInspectedQuadrant(null)}
+        onClose={() => {
+          setInspectedQuadrant(null);
+          setInspectedCategoryKey(null);
+        }}
         title={inspectedData?.meta.title ?? ""}
         subtitle={`${formatPeriodLong(selectedPeriod)} · ${inspectedData?.items.length ?? 0} ítems`}
       >
@@ -988,55 +1010,96 @@ export function KpiAndChartsSection() {
 
             {inspectedData.categories.length > 0 && (
               <div className="space-y-2">
-                <p className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                  Composición por categoría
-                </p>
-                {inspectedData.categories.map((c) => (
-                  <div key={c.name} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-[#111318] dark:text-[#f3f4f6]">
-                        {c.name}
-                      </span>
-                      <span className="font-mono-num text-[#49505b] dark:text-[#d1d5db]">
-                        {formatMoney(c.total, cur)} ({c.pct}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eceae3] dark:bg-[#171d29]">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.min(100, c.pct)}%`,
-                          backgroundColor: c.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                    Composición por categoría
+                  </p>
+                  {inspectedCategoryKey && (
+                    <button
+                      type="button"
+                      onClick={() => setInspectedCategoryKey(null)}
+                      className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                    >
+                      Ver todas
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {inspectedData.categories.map((c) => {
+                    const active = inspectedCategoryKey === c.key;
+                    return (
+                      <button
+                        key={c.key}
+                        type="button"
+                        onClick={() =>
+                          setInspectedCategoryKey((prev) =>
+                            prev === c.key ? null : c.key
+                          )
+                        }
+                        className={`flex w-full cursor-pointer flex-col gap-1 rounded-lg border px-2 py-1.5 text-left text-xs transition ${
+                          active
+                            ? "border-indigo-400 bg-indigo-50/70 dark:border-indigo-500 dark:bg-indigo-950/35"
+                            : "border-transparent hover:bg-[#faf9f6] dark:hover:bg-[#171d29]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="font-medium text-[#111318] dark:text-[#f3f4f6]">
+                            {c.name}
+                          </span>
+                          <span className="font-mono-num text-[#49505b] dark:text-[#d1d5db]">
+                            {formatMoney(c.total, cur)} ({c.pct}%)
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eceae3] dark:bg-[#171d29]">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.min(100, c.pct)}%`,
+                              backgroundColor: c.color,
+                            }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                Movimientos y cuotas del cuadrante
-              </p>
-              {inspectedData.items.length === 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                  Movimientos y cuotas del cuadrante ({inspectedData.visibleItems.length})
+                </p>
+                {inspectedCategoryKey && (
+                  <span className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                    {inspectedData.categories.find(
+                      (c) => c.key === inspectedCategoryKey
+                    )?.name ?? "Categoría"}
+                  </span>
+                )}
+              </div>
+              {inspectedData.visibleItems.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-[#e2dfd6] p-4 text-center text-xs text-[#747b88] dark:border-[#2a3446]">
-                  No hay gastos en este cuadrante durante {selectedPeriod}.
+                  No hay gastos en esta selección durante {selectedPeriod}.
                 </p>
               ) : (
                 <div className="max-h-60 divide-y divide-[#e2dfd6] overflow-y-auto rounded-xl border border-[#e2dfd6] dark:divide-[#1f2735] dark:border-[#1f2735]">
-                  {inspectedData.items.map((item) => {
+                  {inspectedData.visibleItems.map((item) => {
                     const dual = formatDualMoney(
                       item.montoOriginal,
                       item.moneda,
                       currentFxRate
                     );
+                    const canChangeCategory =
+                      item.source === "TRANSACTION" ||
+                      (item.source === "INSTALLMENT" && Boolean(item.plan_id));
                     return (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                        className="flex flex-col gap-1.5 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-2"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <p className="truncate font-semibold text-[#111318] dark:text-[#f3f4f6]">
                             {item.descripcion}
                           </p>
@@ -1045,7 +1108,35 @@ export function KpiAndChartsSection() {
                             {item.card_name ? ` · ${item.card_name}` : ""}
                           </p>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end">
+                          {canChangeCategory && (
+                            <select
+                              aria-label={`Categoría de ${item.descripcion}`}
+                              value={item.category_id ?? ""}
+                              onChange={(e) => {
+                                const nextCatId = e.target.value || null;
+                                if (item.source === "TRANSACTION") {
+                                  void updateTransactionCategory(
+                                    item.id,
+                                    nextCatId
+                                  );
+                                } else if (item.plan_id) {
+                                  void updateInstallmentPlanCategory(
+                                    item.plan_id,
+                                    nextCatId
+                                  );
+                                }
+                              }}
+                              className="max-w-[140px] rounded-lg border border-[#e2dfd6] bg-[#faf9f6] px-1.5 py-1 text-[10px] font-medium text-[#111318] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                            >
+                              <option value="">General / Otros</option>
+                              {state.categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.nombre}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                           <div className="text-right">
                             <p className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
                               {dual.primary}
@@ -1075,8 +1166,18 @@ export function KpiAndChartsSection() {
               type="button"
               onClick={() => {
                 const target = inspectedQuadrant!;
+                const catFilter =
+                  !inspectedCategoryKey || inspectedCategoryKey === "card_tax"
+                    ? "ALL"
+                    : inspectedCategoryKey === "general"
+                      ? "GENERAL"
+                      : inspectedCategoryKey;
                 setInspectedQuadrant(null);
-                navigateToTransactionsWithQuadrant(target);
+                setInspectedCategoryKey(null);
+                navigateToTransactionsWithFilter({
+                  quadrant: target,
+                  category: catFilter,
+                });
               }}
               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#111318] py-2.5 text-xs font-semibold text-white hover:bg-[#252a34] dark:bg-emerald-500 dark:text-[#0a0d12] dark:hover:bg-emerald-400"
             >

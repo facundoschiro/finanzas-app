@@ -10,6 +10,7 @@ import {
   calculateCoupleReimbursements,
   calculateHouseholdFund,
   calculateUnifiedBudget,
+  getHistoricalUsdSeries,
 } from "../src/lib/finance/budget";
 import { getLatestExchangeRate } from "../src/lib/finance/exchange-rate";
 import { generateFinancialRadiographyMarkdown } from "../src/lib/finance/export-markdown";
@@ -56,7 +57,12 @@ import {
   reconcileTaxLines,
 } from "../src/lib/finance/statement-reconciler";
 import { parseTelegramMessageText } from "../src/lib/telegram/parser";
-import { addMonthsToPeriod, getCurrentPeriod } from "../src/lib/utils";
+import {
+  addMonthsToPeriod,
+  formatDualMoney,
+  formatMoney,
+  getCurrentPeriod,
+} from "../src/lib/utils";
 
 test("Presupuesto inverso unificado separa AHORRO de EGRESOS e incluye cuotas del período", () => {
   const demo = buildDemoStateSnapshot();
@@ -2211,4 +2217,373 @@ test("Movimientos ordena por monto real ARS/USD, agrupa cuotas arriba y filtra S
     dateAsc.map((r) => r.id),
     ["tx-100-ars", "inst-30-usd", "tx-50-usd", "tax-10k", "tx-20k-ars", "inst-1-pago"]
   );
+});
+
+test("formatMoney y formatDualMoney muestran U$S en dólares y $ en pesos", () => {
+  assert.equal(formatMoney(50, "USD"), "U$S\u00A050.00");
+  assert.equal(formatMoney(-50, "USD"), "-U$S\u00A050.00");
+  assert.equal(formatMoney(-0, "USD"), "U$S\u00A00.00");
+  assert.equal(formatMoney(15000, "USD", true), "U$S\u00A015K");
+
+  const usdDual = formatDualMoney(50, "USD", 1500);
+  assert.equal(usdDual.primary, "U$S\u00A050.00");
+  assert.ok(!usdDual.secondary.includes("U$S"));
+  assert.ok(usdDual.secondary.includes("75.000"));
+
+  const arsDual = formatDualMoney(75000, "ARS", 1500);
+  assert.ok(!arsDual.primary.includes("U$S"));
+  assert.ok(arsDual.primary.includes("75.000"));
+  assert.equal(arsDual.secondary, "≈ U$S\u00A050.00");
+});
+
+test("Paridad exacta Inicio vs Análisis: USD constantes, impuestos, fin de período y cuotas fijas", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const period = "2026-12";
+  const card = {
+    id: "card-visa",
+    workspace_id: wsPersonal.id,
+    owner_user_id: "u1",
+    nombre: "Visa",
+    dia_cierre_habitual: 20,
+    dia_vencimiento_habitual: 4,
+  };
+
+  const txs = [
+    {
+      id: "tx-ing",
+      workspace_id: wsPersonal.id,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "INGRESO" as const,
+      descripcion: "Sueldo",
+      monto: 2050,
+      moneda: "USD" as const,
+      fx_rate_snapshot: 1668.4, // distinto al currentFxRate 1656.7
+      es_fijo: true,
+      es_necesario: true,
+      category_id: null,
+      metodo_pago: "TRANSFERENCIA" as const,
+      fecha: "2026-12-01",
+      periodo_presupuestario: period,
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-egr-ars",
+      workspace_id: wsPersonal.id,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Alquiler",
+      monto: 1656700,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1656.7,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: null,
+      metodo_pago: "TRANSFERENCIA" as const,
+      fecha: "2026-12-02",
+      periodo_presupuestario: period,
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+  ];
+
+  const fixedPlan = {
+    id: "plan-fijo-cuotas",
+    workspace_id: wsPersonal.id,
+    card_id: card.id,
+    paid_by_user_id: "u1",
+    descripcion: "Seguro Automotor",
+    monto_total: 497010, // 3 cuotas de 165.670 ARS = 100 USD c/u @ 1656.7
+    moneda: "ARS" as const,
+    cantidad_cuotas: 3,
+    fecha_compra: "2026-12-01",
+    es_fijo: true,
+    es_necesario: true,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const insts = generateInstallments(fixedPlan, "2026-12"); // 2026-12, 2027-01, 2027-02
+
+  const overrides = [
+    {
+      id: "ov-1",
+      workspace_id: wsPersonal.id,
+      card_id: card.id,
+      periodo: period,
+      fecha_cierre_real: "2026-11-26",
+      fecha_vencimiento_real: "2026-12-04",
+      impuestos_resumen_ars: 33134, // 20 USD @ 1656.7
+    },
+  ];
+
+  const budget = calculateUnifiedBudget({
+    workspace: wsPersonal,
+    transactions: txs,
+    plans: [fixedPlan],
+    installments: insts,
+    cards: [card],
+    period,
+    displayCurrency: "ARS",
+    currentFxRate: 1656.7,
+    statementOverrides: overrides,
+  });
+
+  // 1. Ingresos en USD mantiene 2050 exacto aunque currentFxRate haya cambiado
+  assert.equal(Number(budget.ingresosTotalesUsd.toFixed(2)), 2050);
+  // 2. Egresos en USD: 1000 (tx) + 100 (cuota) + 20 (impuesto) = 1120 exacto
+  assert.equal(Number(budget.egresosTotalesUsd.toFixed(2)), 1120);
+
+  // 3. getHistoricalUsdSeries incluye impuestos, corta meses futuros posteriores a endPeriod y coincide al centavo
+  const usdSeries = getHistoricalUsdSeries({
+    workspaceId: wsPersonal.id,
+    transactions: txs,
+    plans: [fixedPlan],
+    installments: insts,
+    statementOverrides: overrides,
+    endPeriod: period,
+    currentFxRate: 1656.7,
+  });
+  assert.equal(usdSeries.length, 1);
+  assert.equal(usdSeries[0].periodo, period);
+  assert.equal(usdSeries[0].ingresosUsd, Number(budget.ingresosTotalesUsd.toFixed(2)));
+  assert.equal(usdSeries[0].egresosUsd, Number(budget.egresosTotalesUsd.toFixed(2)));
+
+  // 4. calculateHistoricalAnalytics (USD_CONSTANTE) coincide al centavo y respeta plan.es_fijo en matrix2x2
+  const analyticsUsd = calculateHistoricalAnalytics({
+    workspace: wsPersonal,
+    transactions: txs,
+    plans: [fixedPlan],
+    installments: insts,
+    categories: clean.categories,
+    statementOverrides: overrides,
+    inflationRates: [],
+    startPeriod: period,
+    endPeriod: period,
+    valuationMode: "USD_CONSTANTE",
+    currentFxRate: 1656.7,
+  });
+  assert.equal(analyticsUsd.totals.ingresos, usdSeries[0].ingresosUsd);
+  assert.equal(analyticsUsd.totals.egresos, usdSeries[0].egresosUsd);
+  assert.equal(analyticsUsd.quadrantTotals.fijoNecesario, 1120);
+  assert.equal(analyticsUsd.quadrantTotals.variableNecesario, 0);
+});
+
+test("Análisis desglosa expenseItems ordenados, separa card_tax de general y Movimientos filtra por categoría", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsPersonal = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const period = "2027-01";
+  const superCat = clean.categories.find((c) => /super/i.test(c.nombre))!;
+  const card = {
+    id: "card-visa",
+    workspace_id: wsPersonal.id,
+    owner_user_id: "u1",
+    nombre: "Visa",
+    dia_cierre_habitual: 20,
+    dia_vencimiento_habitual: 4,
+  };
+
+  const txs = [
+    {
+      id: "tx-gen-1",
+      workspace_id: wsPersonal.id,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Compra General Chica",
+      monto: 15000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: false,
+      es_necesario: true,
+      category_id: null,
+      metodo_pago: "DEBITO" as const,
+      fecha: "2027-01-05",
+      periodo_presupuestario: period,
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-gen-2",
+      workspace_id: wsPersonal.id,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Compra General Grande",
+      monto: 85000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: false,
+      es_necesario: false,
+      category_id: null,
+      metodo_pago: "TRANSFERENCIA" as const,
+      fecha: "2027-01-12",
+      periodo_presupuestario: period,
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-super",
+      workspace_id: wsPersonal.id,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Supermercado Barrio",
+      monto: 40000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: false,
+      es_necesario: true,
+      category_id: superCat.id,
+      metodo_pago: "DEBITO" as const,
+      fecha: "2027-01-10",
+      periodo_presupuestario: period,
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+  ];
+
+  const plan = {
+    id: "plan-super-cuotas",
+    workspace_id: wsPersonal.id,
+    card_id: card.id,
+    paid_by_user_id: "u1",
+    descripcion: "Mayorista Cuotas",
+    monto_total: 120000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 3,
+    fecha_compra: "2027-01-03",
+    es_fijo: false,
+    es_necesario: true,
+    category_id: superCat.id,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const insts = generateInstallments(plan, period);
+
+  const overrides = [
+    {
+      id: "ov-jan",
+      workspace_id: wsPersonal.id,
+      card_id: card.id,
+      periodo: period,
+      fecha_cierre_real: null,
+      fecha_vencimiento_real: "2027-01-04",
+      impuestos_resumen_ars: 12000,
+    },
+  ];
+
+  const analytics1M = calculateHistoricalAnalytics({
+    workspace: wsPersonal,
+    transactions: txs,
+    plans: [plan],
+    installments: insts,
+    categories: clean.categories,
+    cards: [card],
+    statementOverrides: overrides,
+    inflationRates: [],
+    startPeriod: period,
+    endPeriod: period,
+    valuationMode: "ARS_NOMINAL",
+    currentFxRate: 1500,
+  });
+
+  assert.equal(analytics1M.months.length, 1);
+  // 5 ítems: 85k (general), 40k (super tx), 40k (super cuota), 15k (general), 12k (card_tax)
+  assert.equal(analytics1M.expenseItems.length, 5);
+  assert.deepEqual(
+    analytics1M.expenseItems.map((i) => i.montoValuado),
+    [85000, 40000, 40000, 15000, 12000]
+  );
+
+  const generalCat = analytics1M.categoryTotals.find((c) => c.categoryId === "general");
+  const cardTaxCat = analytics1M.categoryTotals.find((c) => c.categoryId === "card_tax");
+  const superCatTotal = analytics1M.categoryTotals.find((c) => c.categoryId === superCat.id);
+  assert.equal(generalCat?.total, 100000);
+  assert.equal(cardTaxCat?.total, 12000);
+  assert.equal(superCatTotal?.total, 80000);
+
+  const generalItemsSum = analytics1M.expenseItems
+    .filter((i) => i.categoryId === "general")
+    .reduce((acc, i) => acc + i.montoValuado, 0);
+  assert.equal(generalItemsSum, generalCat?.total);
+
+  const varNecSum = analytics1M.expenseItems
+    .filter((i) => i.quadrant === "VAR_NECESARIO")
+    .reduce((acc, i) => acc + i.montoValuado, 0);
+  assert.equal(varNecSum, analytics1M.quadrantTotals.variableNecesario);
+
+  // Filtro por categoría en Movimientos
+  const unifiedRows: UnifiedMovementRow[] = [
+    ...txs.map((tx) => ({
+      kind: "TRANSACTION" as const,
+      id: tx.id,
+      sortDate: tx.fecha,
+      tx,
+    })),
+    {
+      kind: "INSTALLMENT",
+      id: `inst-${insts[0].id}`,
+      sortDate: plan.fecha_compra,
+      inst: insts[0],
+      plan,
+      cardName: card.nombre,
+    },
+    {
+      kind: "CARD_TAX",
+      id: `tax-${overrides[0].id}`,
+      sortDate: "2027-01-04",
+      ov: overrides[0],
+      cardName: card.nombre,
+    },
+  ];
+
+  const onlyGeneral = filterAndSortMovementRows({
+    rows: unifiedRows,
+    search: "",
+    tipoFilter: "ALL",
+    quadrant: "ALL",
+    categoryFilter: "GENERAL",
+    currencyFilter: "ALL",
+    sortBy: "AMOUNT_DESC",
+    currentFxRate: 1500,
+  });
+  assert.deepEqual(
+    onlyGeneral.map((r) => r.id),
+    ["tx-gen-2", "tx-gen-1"]
+  );
+
+  const onlySuper = filterAndSortMovementRows({
+    rows: unifiedRows,
+    search: "",
+    tipoFilter: "ALL",
+    quadrant: "ALL",
+    categoryFilter: superCat.id,
+    currencyFilter: "ALL",
+    sortBy: "AMOUNT_DESC",
+    currentFxRate: 1500,
+  });
+  assert.equal(onlySuper.length, 2);
+  assert.ok(onlySuper.some((r) => r.id === "tx-super"));
+  assert.ok(onlySuper.some((r) => r.id === `inst-${insts[0].id}`));
 });

@@ -222,7 +222,13 @@ interface FinanceContextValue {
   setActiveNavTab: (tab: NavTab) => void;
   transactionsQuadrantFilter: QuadrantFilter;
   setTransactionsQuadrantFilter: (q: QuadrantFilter) => void;
+  transactionsCategoryFilter: string;
+  setTransactionsCategoryFilter: (categoryId: string) => void;
   navigateToTransactionsWithQuadrant: (q: QuadrantFilter) => void;
+  navigateToTransactionsWithFilter: (filter: {
+    quadrant?: QuadrantFilter;
+    category?: string;
+  }) => void;
   reconcileModalOpen: boolean;
   reconcileInitialSource: "CREDIT_CARD" | "MERCADO_PAGO";
   openReconcileModal: (source?: "CREDIT_CARD" | "MERCADO_PAGO") => void;
@@ -271,6 +277,8 @@ interface FinanceContextValue {
   toggleTransactionNecesario: (txId: string) => Promise<void>;
   toggleInstallmentPlanFijo: (planId: string) => Promise<void>;
   toggleInstallmentPlanNecesario: (planId: string) => Promise<void>;
+  updateTransactionCategory: (txId: string, categoryId: string | null) => Promise<void>;
+  updateInstallmentPlanCategory: (planId: string, categoryId: string | null) => Promise<void>;
   deleteTransaction: (txId: string) => Promise<void>;
   clearTransactionsBulk: (params: {
     transactionIds: string[];
@@ -471,6 +479,8 @@ export function FinanceProvider({
   const [activeNavTab, setActiveNavTab] = useState<NavTab>("dashboard");
   const [transactionsQuadrantFilter, setTransactionsQuadrantFilter] =
     useState<QuadrantFilter>("ALL");
+  const [transactionsCategoryFilter, setTransactionsCategoryFilter] =
+    useState<string>("ALL");
   const [reconcileModalOpen, setReconcileModalOpen] = useState<boolean>(false);
   const [reconcileInitialSource, setReconcileInitialSource] = useState<
     "CREDIT_CARD" | "MERCADO_PAGO"
@@ -556,10 +566,21 @@ export function FinanceProvider({
     });
   }, []);
 
-  const navigateToTransactionsWithQuadrant = useCallback((q: QuadrantFilter) => {
-    setTransactionsQuadrantFilter(q);
-    setActiveNavTab("transactions");
-  }, []);
+  const navigateToTransactionsWithFilter = useCallback(
+    (filter: { quadrant?: QuadrantFilter; category?: string }) => {
+      setTransactionsQuadrantFilter(filter.quadrant ?? "ALL");
+      setTransactionsCategoryFilter(filter.category ?? "ALL");
+      setActiveNavTab("transactions");
+    },
+    []
+  );
+
+  const navigateToTransactionsWithQuadrant = useCallback(
+    (q: QuadrantFilter) => {
+      navigateToTransactionsWithFilter({ quadrant: q, category: "ALL" });
+    },
+    [navigateToTransactionsWithFilter]
+  );
 
   // Cargar persistencia local en Modo Demo + limpiar versiones previas + leer workspace URL
   const hasHydratedDemoRef = useRef(false);
@@ -763,9 +784,15 @@ export function FinanceProvider({
 
           if (state.mode === "supabase") {
             const sb = createClient();
-            void sb?.rpc("upsert_daily_exchange_rates", {
-              p_rates: freshItems,
-            });
+            if (sb) {
+              try {
+                await sb.rpc("upsert_daily_exchange_rates", {
+                  p_rates: freshItems,
+                });
+              } catch {
+                // Ignorar error silencioso si la tabla no pudo actualizarse
+              }
+            }
           }
 
           if (showFeedback) {
@@ -1012,6 +1039,8 @@ export function FinanceProvider({
         transactions: state.transactions,
         plans: state.installmentPlans,
         installments: state.installments,
+        statementOverrides: state.cardStatementOverrides,
+        endPeriod: selectedPeriod,
         currentFxRate,
       }),
     [
@@ -1019,6 +1048,8 @@ export function FinanceProvider({
       state.transactions,
       state.installmentPlans,
       state.installments,
+      state.cardStatementOverrides,
+      selectedPeriod,
       currentFxRate,
     ]
   );
@@ -1572,6 +1603,46 @@ export function FinanceProvider({
     [state.installmentPlans, state.mode]
   );
 
+  const updateTransactionCategory = useCallback(
+    async (txId: string, categoryId: string | null) => {
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) =>
+          t.id === txId ? { ...t, category_id: categoryId } : t
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("transactions")
+          .update({ category_id: categoryId })
+          .eq("id", txId);
+      }
+    },
+    [state.mode]
+  );
+
+  const updateInstallmentPlanCategory = useCallback(
+    async (planId: string, categoryId: string | null) => {
+      setState((prev) => ({
+        ...prev,
+        installmentPlans: prev.installmentPlans.map((p) =>
+          p.id === planId ? { ...p, category_id: categoryId } : p
+        ),
+      }));
+
+      if (state.mode === "supabase") {
+        const sb = createClient();
+        await sb
+          ?.from("installment_plans")
+          .update({ category_id: categoryId })
+          .eq("id", planId);
+      }
+    },
+    [state.mode]
+  );
+
   const deleteTransaction = useCallback(
     async (txId: string) => {
       const target = state.transactions.find((t) => t.id === txId);
@@ -2107,6 +2178,7 @@ export function FinanceProvider({
           period: params.period,
           closingDate: params.closingDate ?? null,
           dueDate: params.dueDate ?? null,
+          fallbackFxRate: currentFxRate,
           newLines: activeNewLines.map(serializeLine),
           taxLines: activeTaxes.map(serializeLine),
         });
@@ -3133,7 +3205,10 @@ export function FinanceProvider({
     setActiveNavTab,
     transactionsQuadrantFilter,
     setTransactionsQuadrantFilter,
+    transactionsCategoryFilter,
+    setTransactionsCategoryFilter,
     navigateToTransactionsWithQuadrant,
+    navigateToTransactionsWithFilter,
     reconcileModalOpen,
     reconcileInitialSource,
     openReconcileModal,
@@ -3173,6 +3248,8 @@ export function FinanceProvider({
     toggleTransactionNecesario,
     toggleInstallmentPlanFijo,
     toggleInstallmentPlanNecesario,
+    updateTransactionCategory,
+    updateInstallmentPlanCategory,
     deleteTransaction,
     clearTransactionsBulk,
     confirmPendingTransaction,

@@ -204,6 +204,7 @@ export interface Matrix2x2Breakdown {
 export interface UnifiedExpenseItem {
   id: string;
   source: "TRANSACTION" | "INSTALLMENT" | "CARD_TAX";
+  plan_id?: string;
   descripcion: string;
   montoOriginal: number;
   moneda: Currency;
@@ -225,9 +226,15 @@ export interface UnifiedBudgetSummary {
   displayCurrency: Currency;
   currentFxRate: number;
   ingresosTotales: number;
+  ingresosTotalesArs: number;
+  ingresosTotalesUsd: number;
   egresosTotales: number; // NO incluye tipo === 'AHORRO'
+  egresosTotalesArs: number;
+  egresosTotalesUsd: number;
   ahorroObjetivo: number;
   ahorroEjecutado: number;
+  ahorroEjecutadoArs: number;
+  ahorroEjecutadoUsd: number;
   ahorroReservadoParaMargen: number;
   ahorroPendienteObjetivo: number;
   tasaAhorroRealPct: number;

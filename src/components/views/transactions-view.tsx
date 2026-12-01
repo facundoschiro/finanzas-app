@@ -183,6 +183,8 @@ export function TransactionsView() {
     budgetSummary,
     transactionsQuadrantFilter,
     setTransactionsQuadrantFilter,
+    transactionsCategoryFilter,
+    setTransactionsCategoryFilter,
     toggleTransactionFijo,
     toggleTransactionNecesario,
     toggleInstallmentPlanFijo,
@@ -200,6 +202,8 @@ export function TransactionsView() {
   const [tipoFilter, setTipoFilter] = useState<MovementTipoFilter>("ALL");
   const quadrant = transactionsQuadrantFilter;
   const setQuadrant = setTransactionsQuadrantFilter;
+  const categoryFilter = transactionsCategoryFilter;
+  const setCategoryFilter = setTransactionsCategoryFilter;
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | "ARS" | "USD">("ALL");
   const [sortBy, setSortBy] = useState<MovementSortOption>("DATE_DESC");
   const [editingFxTxId, setEditingFxTxId] = useState<string | null>(null);
@@ -213,6 +217,7 @@ export function TransactionsView() {
 
   const activeFilterCount =
     (tipoFilter !== "ALL" ? 1 : 0) +
+    (categoryFilter !== "ALL" ? 1 : 0) +
     (quadrant !== "ALL" ? 1 : 0) +
     (currencyFilter !== "ALL" ? 1 : 0) +
     (sortBy !== "DATE_DESC" ? 1 : 0);
@@ -365,11 +370,21 @@ export function TransactionsView() {
         search,
         tipoFilter,
         quadrant,
+        categoryFilter,
         currencyFilter,
         sortBy,
         currentFxRate,
       }),
-    [allMonthRows, search, tipoFilter, quadrant, currencyFilter, sortBy, currentFxRate]
+    [
+      allMonthRows,
+      search,
+      tipoFilter,
+      quadrant,
+      categoryFilter,
+      currencyFilter,
+      sortBy,
+      currentFxRate,
+    ]
   );
 
   return (
@@ -761,7 +776,7 @@ export function TransactionsView() {
             </div>
           )}
 
-          <div className="space-y-2 sm:grid sm:grid-cols-2 sm:gap-2.5 sm:space-y-0 lg:grid-cols-5">
+          <div className="space-y-2 sm:grid sm:grid-cols-2 sm:gap-2.5 sm:space-y-0 lg:grid-cols-3">
             <div className="flex items-center gap-2 sm:col-span-2 sm:block lg:col-span-1">
               <div className="relative flex-1">
                 <Search className="absolute top-2.5 left-3 h-4 w-4 text-[#747b88] dark:text-[#6b7280]" />
@@ -803,7 +818,7 @@ export function TransactionsView() {
                 onChange={(e) =>
                   setTipoFilter(e.target.value as MovementTipoFilter)
                 }
-                className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] sm:order-2 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] lg:order-2 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
               >
                 <option value="ALL">Todos los tipos</option>
                 <option value="CUOTAS">Solo Cuotas</option>
@@ -818,14 +833,29 @@ export function TransactionsView() {
                 onChange={(e) =>
                   setCurrencyFilter(e.target.value as "ALL" | "ARS" | "USD")
                 }
-                className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] sm:order-4 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] lg:order-5 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
               >
                 <option value="ALL">Todas las monedas</option>
                 <option value="ARS">Pesos (ARS)</option>
                 <option value="USD">Dólares (USD)</option>
               </select>
 
-              <div className="col-span-2 flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 sm:col-span-1 sm:order-3 dark:border-[#2a3446] dark:bg-[#171d29]">
+              <select
+                value={categoryFilter}
+                aria-label="Filtrar por categoría"
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="col-span-2 rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] sm:col-span-1 lg:order-3 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+              >
+                <option value="ALL">Todas las categorías</option>
+                <option value="GENERAL">General / Sin categoría</option>
+                {state.categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+
+              <div className="col-span-2 flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 sm:col-span-1 lg:order-4 dark:border-[#2a3446] dark:bg-[#171d29]">
                 <Filter className="h-3.5 w-3.5 shrink-0 text-[#747b88] dark:text-[#9ca3af]" />
                 <select
                   value={quadrant}
@@ -851,7 +881,7 @@ export function TransactionsView() {
                 </select>
               </div>
 
-              <div className="col-span-2 flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 sm:col-span-1 sm:order-5 dark:border-[#2a3446] dark:bg-[#171d29]">
+              <div className="col-span-2 flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-white px-2.5 sm:col-span-2 lg:col-span-1 lg:order-6 dark:border-[#2a3446] dark:bg-[#171d29]">
                 <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-[#747b88] dark:text-[#9ca3af]" />
                 <select
                   value={sortBy}
