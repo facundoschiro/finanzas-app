@@ -35,6 +35,10 @@ import {
   sanitizeTotpCode,
   translateMfaError,
 } from "../src/lib/supabase/mfa";
+import {
+  filterAndSortMovementRows,
+  type UnifiedMovementRow,
+} from "../src/lib/finance/movement-sorting";
 import { parsePdfStatementText } from "../src/lib/finance/pdf-statement-parser";
 import {
   parseCsvTextToRows,
@@ -1984,4 +1988,227 @@ test("Conciliador detecta impuestos ya cargados (tarjeta sumada, duplicado previ
   assert.equal(bankTaxReconcile[0].includeTaxInCardOverride, false);
   assert.equal(bankTaxReconcile[0].taxAlreadyImputed, true);
   assert.equal(bankTaxReconcile[0].matchedTransactionId, "tx-tax-1");
+});
+
+test("Movimientos ordena por monto real ARS/USD, agrupa cuotas arriba y filtra Solo Cuotas", () => {
+  const clean = buildCleanStateSnapshot();
+  const wsId = clean.workspaces[0].id;
+
+  const baseTx = {
+    workspace_id: wsId,
+    created_by_user_id: "u1",
+    paid_by_user_id: "u1",
+    tipo: "EGRESO" as const,
+    es_fijo: false,
+    es_necesario: false,
+    category_id: null,
+    metodo_pago: "TRANSFERENCIA" as const,
+    periodo_presupuestario: "2026-12",
+    estado: "CONFIRMADO" as const,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+    linked_transaction_id: null,
+  };
+
+  const rows: UnifiedMovementRow[] = [
+    {
+      kind: "TRANSACTION",
+      id: "tx-100-ars",
+      sortDate: "2026-12-01",
+      tx: {
+        ...baseTx,
+        id: "tx-100-ars",
+        descripcion: "Caramelos 100 ARS",
+        monto: 100,
+        moneda: "ARS",
+        fx_rate_snapshot: 1500,
+        fecha: "2026-12-01",
+      },
+    },
+    {
+      kind: "TRANSACTION",
+      id: "tx-50-usd",
+      sortDate: "2026-12-03",
+      tx: {
+        ...baseTx,
+        id: "tx-50-usd",
+        descripcion: "Software 50 USD",
+        monto: 50,
+        moneda: "USD",
+        fx_rate_snapshot: 1500, // 75.000 ARS
+        fecha: "2026-12-03",
+      },
+    },
+    {
+      kind: "TRANSACTION",
+      id: "tx-20k-ars",
+      sortDate: "2026-12-05",
+      tx: {
+        ...baseTx,
+        id: "tx-20k-ars",
+        descripcion: "Cena 20.000 ARS",
+        monto: 20000,
+        moneda: "ARS",
+        fx_rate_snapshot: 1500,
+        fecha: "2026-12-05",
+      },
+    },
+    {
+      kind: "INSTALLMENT",
+      id: "inst-30-usd",
+      sortDate: "2026-12-02",
+      cardName: "Visa",
+      inst: {
+        id: "i-30-usd",
+        plan_id: "p-30-usd",
+        numero_cuota: 2,
+        monto_cuota: 30, // 45.000 ARS usando currentFxRate 1500
+        periodo_resumen: "2026-12",
+        estado: "PENDIENTE",
+        fx_rate_snapshot: null,
+        paid_at: null,
+      },
+      plan: {
+        id: "p-30-usd",
+        workspace_id: wsId,
+        card_id: "c1",
+        paid_by_user_id: "u1",
+        descripcion: "Cuota Curso 30 USD",
+        monto_total: 90,
+        moneda: "USD",
+        cantidad_cuotas: 3,
+        fecha_compra: "2026-12-02",
+        es_fijo: true,
+        es_necesario: true,
+        category_id: null,
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+      },
+    },
+    {
+      kind: "INSTALLMENT",
+      id: "inst-1-pago",
+      sortDate: "2026-12-06",
+      cardName: "Visa",
+      inst: {
+        id: "i-1-pago",
+        plan_id: "p-1-pago",
+        numero_cuota: 1,
+        monto_cuota: 5000,
+        periodo_resumen: "2026-12",
+        estado: "PENDIENTE",
+        fx_rate_snapshot: null,
+        paid_at: null,
+      },
+      plan: {
+        id: "p-1-pago",
+        workspace_id: wsId,
+        card_id: "c1",
+        paid_by_user_id: "u1",
+        descripcion: "Farmacia 1 pago",
+        monto_total: 5000,
+        moneda: "ARS",
+        cantidad_cuotas: 1,
+        fecha_compra: "2026-12-06",
+        es_fijo: false,
+        es_necesario: true,
+        category_id: null,
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+      },
+    },
+    {
+      kind: "CARD_TAX",
+      id: "tax-10k",
+      sortDate: "2026-12-04",
+      cardName: "Visa",
+      ov: {
+        id: "ov-tax",
+        workspace_id: wsId,
+        card_id: "c1",
+        periodo: "2026-12",
+        fecha_cierre_real: null,
+        fecha_vencimiento_real: "2026-12-04",
+        impuestos_resumen_ars: 10000,
+      },
+    },
+  ];
+
+  // 1. Mayor monto real ARS: 50 USD (75k) > cuota 30 USD (45k) > 20k ARS > tax 10k ARS > 1 pago 5k > 100 ARS
+  const desc = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: "ALL",
+    quadrant: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "AMOUNT_DESC",
+    currentFxRate: 1500,
+  });
+  assert.deepEqual(
+    desc.map((r) => r.id),
+    ["tx-50-usd", "inst-30-usd", "tx-20k-ars", "tax-10k", "inst-1-pago", "tx-100-ars"]
+  );
+
+  // 2. Menor monto real ARS: orden exactamente inverso
+  const asc = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: "ALL",
+    quadrant: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "AMOUNT_ASC",
+    currentFxRate: 1500,
+  });
+  assert.deepEqual(
+    asc.map((r) => r.id),
+    ["tx-100-ars", "inst-1-pago", "tax-10k", "tx-20k-ars", "inst-30-usd", "tx-50-usd"]
+  );
+
+  // 3. Solo Cuotas (> 1 cuota): excluye tarjeta 1 pago, txs comunes e impuestos
+  const onlyCuotas = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: "CUOTAS",
+    quadrant: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "AMOUNT_DESC",
+    currentFxRate: 1500,
+  });
+  assert.deepEqual(
+    onlyCuotas.map((r) => r.id),
+    ["inst-30-usd"]
+  );
+
+  // 4. Cuotas primero: cuotas (> 1) arriba ordenadas por monto real, resto por fecha descendente
+  const instFirst = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: "ALL",
+    quadrant: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "INSTALLMENTS_FIRST",
+    currentFxRate: 1500,
+  });
+  assert.deepEqual(
+    instFirst.map((r) => r.id),
+    ["inst-30-usd", "inst-1-pago", "tx-20k-ars", "tax-10k", "tx-50-usd", "tx-100-ars"]
+  );
+
+  // 5. Orden cronológico ascendente vs descendente
+  const dateAsc = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: "ALL",
+    quadrant: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "DATE_ASC",
+    currentFxRate: 1500,
+  });
+  assert.deepEqual(
+    dateAsc.map((r) => r.id),
+    ["tx-100-ars", "inst-30-usd", "tx-50-usd", "tax-10k", "tx-20k-ars", "inst-1-pago"]
+  );
 });
