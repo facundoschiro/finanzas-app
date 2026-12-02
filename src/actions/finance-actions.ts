@@ -427,7 +427,8 @@ export async function createInstallmentPlanAction(input: {
     input.first_period_override ||
     suggestFirstStatementPeriod(
       input.fecha_compra,
-      (card as CreditCard | null)?.dia_cierre_habitual ?? 20
+      (card as CreditCard | null)?.dia_cierre_habitual ?? 20,
+      (card as CreditCard | null)?.dia_vencimiento_habitual ?? 5
     );
 
   const isShared = ws?.tipo === "SHARED";

@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { Modal } from "@/components/ui/primitives";
+import { DateInput, Modal } from "@/components/ui/primitives";
 import { useFinance, type QuickTxPreset } from "@/context/finance-context";
 import { applyKeywordRules, calculateUnifiedBudget } from "@/lib/finance/budget";
 import { suggestFirstStatementPeriod } from "@/lib/finance/installments";
@@ -197,7 +197,11 @@ export function QuickTransactionModal({
   useEffect(() => {
     if (selectedCard && !cardPeriodTouched) {
       setCardFirstPeriod(
-        suggestFirstStatementPeriod(fecha, selectedCard.dia_cierre_habitual)
+        suggestFirstStatementPeriod(
+          fecha,
+          selectedCard.dia_cierre_habitual,
+          selectedCard.dia_vencimiento_habitual
+        )
       );
     }
   }, [fecha, selectedCard, cardPeriodTouched]);
@@ -313,7 +317,11 @@ export function QuickTransactionModal({
       if (isCreditCardPurchase && selectedCard) {
         const targetFirst =
           cardFirstPeriod ||
-          suggestFirstStatementPeriod(fecha, selectedCard.dia_cierre_habitual);
+          suggestFirstStatementPeriod(
+            fecha,
+            selectedCard.dia_cierre_habitual,
+            selectedCard.dia_vencimiento_habitual
+          );
         await addInstallmentPlan({
           card_id: selectedCard.id,
           descripcion: descripcion.trim(),
@@ -669,7 +677,7 @@ export function QuickTransactionModal({
                     >
                       {wsCards.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.nombre} (cierra {c.dia_cierre_habitual})
+                          {c.nombre} (cierra {c.dia_cierre_habitual} · vto {c.dia_vencimiento_habitual})
                         </option>
                       ))}
                     </select>
@@ -710,7 +718,8 @@ export function QuickTransactionModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200/80 bg-white/80 px-2.5 py-2 text-[11px] dark:border-indigo-800/60 dark:bg-[#11161f]/80">
                   <div>
                     <span className="text-[#49505b] dark:text-[#d1d5db]">
-                      Cierra el {selectedCard?.dia_cierre_habitual ?? 20} → entra en{" "}
+                      Cierra el {selectedCard?.dia_cierre_habitual ?? 20} · vence el{" "}
+                      {selectedCard?.dia_vencimiento_habitual ?? 5} → entra en{" "}
                       <strong className="text-indigo-700 dark:text-indigo-300">
                         {formatPeriodLong(cardFirstPeriod)}
                       </strong>
@@ -815,10 +824,11 @@ export function QuickTransactionModal({
               <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
                 Fecha
               </label>
-              <input
-                type="date"
+              <DateInput
                 value={fecha}
-                onChange={(e) => handleChangeFecha(e.target.value)}
+                onChange={handleChangeFecha}
+                required
+                ariaLabel="Fecha"
                 className={`${fieldClass} font-mono-num`}
               />
             </div>

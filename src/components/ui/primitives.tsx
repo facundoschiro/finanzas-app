@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect } from "react";
-import { X } from "lucide-react";
-import { cn } from "@/lib/utils";
+import React, { useEffect, useRef, useState } from "react";
+import { Calendar, X } from "lucide-react";
+import { cn, formatDateDisplay, parseDateDisplayToIso } from "@/lib/utils";
 
 export function Card({
   className,
@@ -220,6 +220,122 @@ export function ProgressBar({
         className={cn("h-full rounded-full transition-all duration-300", colorClass)}
         style={{ width: `${pct}%` }}
       />
+    </div>
+  );
+}
+
+/**
+ * Date input that always displays and accepts Argentine `dd/mm/aaaa` format
+ * regardless of browser/OS locale, while emitting ISO `YYYY-MM-DD` strings.
+ */
+export function DateInput({
+  value,
+  onChange,
+  className,
+  placeholder = "dd/mm/aaaa",
+  ariaLabel,
+  disabled = false,
+  required = false,
+}: {
+  value: string;
+  onChange: (isoDate: string) => void;
+  className?: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+  required?: boolean;
+}) {
+  const nativeRef = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(() => formatDateDisplay(value));
+  const [focused, setFocused] = useState(false);
+  const prevValueRef = useRef(value);
+
+  useEffect(() => {
+    const valueChanged = prevValueRef.current !== value;
+    prevValueRef.current = value;
+
+    if (!focused) {
+      setText(formatDateDisplay(value));
+      return;
+    }
+
+    if (valueChanged && parseDateDisplayToIso(text) !== (value || null)) {
+      setText(formatDateDisplay(value));
+    }
+  }, [value, focused, text]);
+
+  const handleOpenPicker = () => {
+    const el = nativeRef.current;
+    if (!el || disabled) return;
+    try {
+      if (typeof el.showPicker === "function") {
+        el.showPicker();
+        return;
+      }
+    } catch {
+      // Fallback below for browsers restricting showPicker
+    }
+    el.focus();
+    el.click();
+  };
+
+  return (
+    <div className="relative flex items-center">
+      <input
+        type="text"
+        inputMode="numeric"
+        maxLength={10}
+        disabled={disabled}
+        required={required}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        value={text}
+        onFocus={() => setFocused(true)}
+        onBlur={() => {
+          setFocused(false);
+          setText(formatDateDisplay(value));
+        }}
+        onChange={(e) => {
+          const cleaned = e.target.value.replace(/[^\d/]/g, "").slice(0, 10);
+          setText(cleaned);
+
+          if (!cleaned.trim()) {
+            if (!required) onChange("");
+            return;
+          }
+
+          const parsed = parseDateDisplayToIso(cleaned);
+          if (parsed) {
+            onChange(parsed);
+          }
+        }}
+        className={cn(className, "pr-9")}
+      />
+
+      <input
+        ref={nativeRef}
+        type="date"
+        value={value}
+        tabIndex={-1}
+        aria-hidden="true"
+        disabled={disabled}
+        onChange={(e) => {
+          const nextIso = e.target.value;
+          setText(formatDateDisplay(nextIso));
+          onChange(nextIso);
+        }}
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+      />
+
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={handleOpenPicker}
+        aria-label={ariaLabel ? `Abrir calendario de ${ariaLabel}` : "Abrir calendario"}
+        className="absolute right-2 flex h-6 w-6 items-center justify-center rounded-md text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] disabled:opacity-40 dark:text-[#9ca3af] dark:hover:bg-[#222a3a] dark:hover:text-[#f3f4f6]"
+      >
+        <Calendar className="h-3.5 w-3.5" />
+      </button>
     </div>
   );
 }

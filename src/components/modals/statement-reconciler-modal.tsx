@@ -25,7 +25,7 @@ import {
   type ReconciledStatementLine,
   type ReconcileStatus,
 } from "@/lib/finance/statement-reconciler";
-import { formatMoney, formatPeriodLong } from "@/lib/utils";
+import { formatDateDisplay, formatMoney, formatPeriodLong } from "@/lib/utils";
 import type { PaymentMethod } from "@/types/finance";
 
 const inputClass =
@@ -820,7 +820,7 @@ export function StatementReconcilerModal() {
                         </p>
                         <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
                           Coincide con: &ldquo;{line.matchedDescripcion}&rdquo; (
-                          {line.matchedFecha})
+                          {formatDateDisplay(line.matchedFecha)})
                         </p>
                       </div>
                       <button
@@ -879,7 +879,7 @@ export function StatementReconcilerModal() {
                           />
                         </div>
                         <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88]">
-                          {line.fecha} · {formatMoney(line.monto, line.moneda)}
+                          {formatDateDisplay(line.fecha)} · {formatMoney(line.monto, line.moneda)}
                           {line.reasonHint ? ` · ${line.reasonHint}` : ""}
                         </p>
                       </div>
@@ -1072,7 +1072,7 @@ export function StatementReconcilerModal() {
                             )
                           </p>
                           <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                            {line.fecha} · {line.reasonHint}
+                            {formatDateDisplay(line.fecha)} · {line.reasonHint}
                           </p>
                         </div>
                         <button

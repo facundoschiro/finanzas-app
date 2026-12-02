@@ -59,9 +59,11 @@ import {
 import { parseTelegramMessageText } from "../src/lib/telegram/parser";
 import {
   addMonthsToPeriod,
+  formatDateDisplay,
   formatDualMoney,
   formatMoney,
   getCurrentPeriod,
+  parseDateDisplayToIso,
 } from "../src/lib/utils";
 
 test("Presupuesto inverso unificado separa AHORRO de EGRESOS e incluye cuotas del período", () => {
@@ -2586,4 +2588,38 @@ test("Análisis desglosa expenseItems ordenados, separa card_tax de general y Mo
   assert.equal(onlySuper.length, 2);
   assert.ok(onlySuper.some((r) => r.id === "tx-super"));
   assert.ok(onlySuper.some((r) => r.id === `inst-${insts[0].id}`));
+});
+
+test("Sugerencia de 1° resumen de tarjeta imputa al mes de vencimiento/pago", () => {
+  // Cierre 30, vence el 8 (vence al mes siguiente del cierre)
+  assert.equal(suggestFirstStatementPeriod("2026-12-01", 30, 8), "2027-01");
+  assert.equal(suggestFirstStatementPeriod("2026-12-30", 30, 8), "2027-01");
+  assert.equal(suggestFirstStatementPeriod("2026-12-31", 30, 8), "2027-02");
+
+  // Cierre 20, vence el 4 (vence al mes siguiente del cierre)
+  assert.equal(suggestFirstStatementPeriod("2026-11-15", 20, 4), "2026-12");
+  assert.equal(suggestFirstStatementPeriod("2026-11-20", 20, 4), "2026-12");
+  assert.equal(suggestFirstStatementPeriod("2026-11-21", 20, 4), "2027-01");
+
+  // Cierre 5, vence el 15 (vence el mismo mes del cierre)
+  assert.equal(suggestFirstStatementPeriod("2026-12-01", 5, 15), "2026-12");
+  assert.equal(suggestFirstStatementPeriod("2026-12-06", 5, 15), "2027-01");
+
+  // Días hasta el primer vencimiento (1/12 -> 8/1 = 38 días)
+  assert.equal(estimateDaysToFirstDueDate("2026-12-01", 30, 8), 38);
+});
+
+test("Formato y parseo de fechas en formato argentino dd/mm/aaaa", () => {
+  assert.equal(formatDateDisplay("2026-12-01"), "01/12/2026");
+  assert.equal(formatDateDisplay("2026-12-01T14:30:00Z"), "01/12/2026");
+  assert.equal(formatDateDisplay(""), "");
+  assert.equal(formatDateDisplay(null), "");
+
+  assert.equal(parseDateDisplayToIso("01/12/2026"), "2026-12-01");
+  assert.equal(parseDateDisplayToIso("1/12/2026"), "2026-12-01");
+  assert.equal(parseDateDisplayToIso("01122026"), "2026-12-01");
+  assert.equal(parseDateDisplayToIso("29/02/2028"), "2028-02-29");
+  assert.equal(parseDateDisplayToIso("31/02/2026"), null);
+  assert.equal(parseDateDisplayToIso("29/02/2026"), null);
+  assert.equal(parseDateDisplayToIso(""), null);
 });

@@ -9,7 +9,7 @@ import type {
   ReleasedInstallmentPlanItem,
 } from "@/types/finance";
 
-export function suggestFirstStatementPeriod(
+export function suggestClosingPeriod(
   fechaCompra: string,
   diaCierreHabitual: number
 ): string {
@@ -24,14 +24,32 @@ export function suggestFirstStatementPeriod(
   return addMonthsToPeriod(basePeriod, 1);
 }
 
+export function suggestFirstStatementPeriod(
+  fechaCompra: string,
+  diaCierreHabitual: number,
+  diaVencimientoHabitual?: number
+): string {
+  const closingPeriod = suggestClosingPeriod(fechaCompra, diaCierreHabitual);
+  if (
+    typeof diaVencimientoHabitual === "number" &&
+    Number.isFinite(diaVencimientoHabitual) &&
+    diaVencimientoHabitual <= diaCierreHabitual
+  ) {
+    return addMonthsToPeriod(closingPeriod, 1);
+  }
+  return closingPeriod;
+}
+
 export function estimateDaysToFirstDueDate(
   compraFechaIso: string,
   diaCierre: number,
   diaVencimiento: number
 ): number {
-  const firstPeriod = suggestFirstStatementPeriod(compraFechaIso, diaCierre);
-  const duePeriod =
-    diaVencimiento > diaCierre ? firstPeriod : addMonthsToPeriod(firstPeriod, 1);
+  const duePeriod = suggestFirstStatementPeriod(
+    compraFechaIso,
+    diaCierre,
+    diaVencimiento
+  );
 
   const [dueY, dueM] = duePeriod.split("-").map(Number);
   const [buyY, buyM, buyD] = compraFechaIso.split("-").map(Number);

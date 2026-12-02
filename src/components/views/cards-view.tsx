@@ -15,6 +15,7 @@ import {
   Card,
   CardContent,
   CardHeader,
+  DateInput,
   ExpenseClassificationPill,
 } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
@@ -22,7 +23,13 @@ import {
   compareInstallmentsVsCash,
   estimateDaysToFirstDueDate,
 } from "@/lib/finance/installments";
-import { addMonthsToPeriod, formatMoney, formatPeriodLong, getTodayIso } from "@/lib/utils";
+import {
+  addMonthsToPeriod,
+  formatDateDisplay,
+  formatMoney,
+  formatPeriodLong,
+  getTodayIso,
+} from "@/lib/utils";
 import type { Currency } from "@/types/finance";
 
 const inputClass =
@@ -477,8 +484,10 @@ export function CardsView() {
                     </p>
                     {(override?.fecha_cierre_real || override?.fecha_vencimiento_real) && (
                       <p className="font-mono-num mt-0.5 text-[11px] text-indigo-700 dark:text-indigo-400">
-                        {override.fecha_cierre_real && `Cierre: ${override.fecha_cierre_real} `}
-                        {override.fecha_vencimiento_real && `· Vto: ${override.fecha_vencimiento_real}`}
+                        {override.fecha_cierre_real &&
+                          `Cierre: ${formatDateDisplay(override.fecha_cierre_real)} `}
+                        {override.fecha_vencimiento_real &&
+                          `· Vto: ${formatDateDisplay(override.fecha_vencimiento_real)}`}
                       </p>
                     )}
                   </div>
@@ -514,10 +523,10 @@ export function CardsView() {
                         <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
                           Cierre real
                         </label>
-                        <input
-                          type="date"
+                        <DateInput
                           value={ovCierreReal}
-                          onChange={(e) => setOvCierreReal(e.target.value)}
+                          onChange={setOvCierreReal}
+                          ariaLabel="Cierre real"
                           className={`${inputClass} font-mono-num`}
                         />
                       </div>
@@ -525,10 +534,10 @@ export function CardsView() {
                         <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
                           Vencimiento real
                         </label>
-                        <input
-                          type="date"
+                        <DateInput
                           value={ovVtoReal}
-                          onChange={(e) => setOvVtoReal(e.target.value)}
+                          onChange={setOvVtoReal}
+                          ariaLabel="Vencimiento real"
                           className={`${inputClass} font-mono-num`}
                         />
                       </div>
@@ -566,7 +575,7 @@ export function CardsView() {
                         onClick={() => setSelectedPeriod(nextPeriod)}
                         className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
                       >
-                        Tenés {nextPeriodCount} cuota(s) en {formatPeriodLong(nextPeriod)} (cierra el {card.dia_cierre_habitual}) → Ver
+                        Tenés {nextPeriodCount} cuota(s) en {formatPeriodLong(nextPeriod)} (cierra el {card.dia_cierre_habitual} · vto el {card.dia_vencimiento_habitual}) → Ver
                       </button>
                     )}
                   </div>

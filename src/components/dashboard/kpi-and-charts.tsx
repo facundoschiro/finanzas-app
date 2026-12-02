@@ -23,6 +23,7 @@ import {
 import { useFinance, type QuadrantFilter } from "@/context/finance-context";
 import {
   convertAmount,
+  formatDateDisplay,
   formatDualMoney,
   formatMoney,
   formatPeriodLabel,
@@ -1104,7 +1105,7 @@ export function KpiAndChartsSection() {
                             {item.descripcion}
                           </p>
                           <p className="font-mono-num text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                            {item.fecha}
+                            {formatDateDisplay(item.fecha)}
                             {item.card_name ? ` · ${item.card_name}` : ""}
                           </p>
                         </div>

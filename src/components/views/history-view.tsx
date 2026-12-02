@@ -33,6 +33,7 @@ import {
 } from "@/lib/finance/historical-analytics";
 import {
   addMonthsToPeriod,
+  formatDateDisplay,
   formatMoney,
   formatPeriodLabel,
   formatPeriodLong,
@@ -1001,7 +1002,7 @@ export function HistoryView() {
                             )}
                           </div>
                           <p className="font-mono-num mt-0.5 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                            {item.fecha} · {formatPeriodLabel(item.periodo)}
+                            {formatDateDisplay(item.fecha)} · {formatPeriodLabel(item.periodo)}
                             {item.cardName ? ` · ${item.cardName}` : ""}
                           </p>
                         </div>

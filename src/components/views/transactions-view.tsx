@@ -36,6 +36,7 @@ import {
   type UnifiedMovementRow,
 } from "@/lib/finance/movement-sorting";
 import {
+  formatDateDisplay,
   formatDualMoney,
   formatMoney,
   formatPeriodLabel,
@@ -963,7 +964,10 @@ export function TransactionsView() {
                         </div>
 
                         <p className="mt-0.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
-                          <span className="font-mono-num">{plan.fecha_compra}</span> ·{" "}
+                          <span className="font-mono-num">
+                            {formatDateDisplay(plan.fecha_compra)}
+                          </span>{" "}
+                          ·{" "}
                           {cat?.nombre ?? "General"} · Tarjeta {cardName}
                           {activeWorkspace.tipo === "SHARED" && payer
                             ? ` · Pagó ${payer}`
@@ -1185,7 +1189,10 @@ export function TransactionsView() {
 
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
                         <span>
-                          <span className="font-mono-num">{tx.fecha}</span> ·{" "}
+                          <span className="font-mono-num">
+                            {formatDateDisplay(tx.fecha)}
+                          </span>{" "}
+                          ·{" "}
                           {cat?.nombre ?? "General"} · {tx.metodo_pago}
                           {activeWorkspace.tipo === "SHARED" && payer
                             ? ` · Pagó ${payer}`

@@ -2428,7 +2428,8 @@ export function FinanceProvider({
         input.first_period_override ||
         suggestFirstStatementPeriod(
           input.fecha_compra,
-          card?.dia_cierre_habitual ?? 20
+          card?.dia_cierre_habitual ?? 20,
+          card?.dia_vencimiento_habitual ?? 5
         );
 
       const isShared = activeWorkspace.tipo === "SHARED";
