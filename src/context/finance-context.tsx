@@ -48,6 +48,7 @@ import {
   getFutureInstallmentReleases,
   suggestFirstStatementPeriod,
 } from "@/lib/finance/installments";
+import { calculateFutureCommitmentsWithFixed } from "@/lib/finance/fixed-commitments";
 import {
   calculateProportionalDistribution,
   calculateWorkspaceSavingsSummary,
@@ -267,6 +268,9 @@ interface FinanceContextValue {
   savingsSummary: WorkspaceSavingsSummary;
   cashWallet: ReturnType<typeof calculateCashWalletBalance>;
   futureCommitments: ReturnType<typeof getFutureCardCommitments>;
+  futureCommitmentsWithFixed: ReturnType<
+    typeof calculateFutureCommitmentsWithFixed
+  >;
   futureInstallmentReleases: FutureInstallmentReleasePoint[];
   historicalUsdSeries: ReturnType<typeof getHistoricalUsdSeries>;
   lastAlertMessage: string | null;
@@ -1008,6 +1012,32 @@ export function FinanceProvider({
       activeWorkspace.id,
       selectedPeriod,
       currentFxRate,
+    ]
+  );
+
+  const futureCommitmentsWithFixed = useMemo(
+    () =>
+      calculateFutureCommitmentsWithFixed({
+        workspaceId: activeWorkspace.id,
+        startPeriod: selectedPeriod,
+        currentFxRate,
+        futureCommitments,
+        recurringTemplates: state.recurringTemplates,
+        transactions: state.transactions,
+        plans: state.installmentPlans,
+        installments: state.installments,
+        categories: state.categories,
+      }),
+    [
+      activeWorkspace.id,
+      selectedPeriod,
+      currentFxRate,
+      futureCommitments,
+      state.recurringTemplates,
+      state.transactions,
+      state.installmentPlans,
+      state.installments,
+      state.categories,
     ]
   );
 
@@ -3240,6 +3270,7 @@ export function FinanceProvider({
     savingsSummary,
     cashWallet,
     futureCommitments,
+    futureCommitmentsWithFixed,
     futureInstallmentReleases,
     historicalUsdSeries,
     lastAlertMessage,

@@ -293,6 +293,41 @@ export interface FutureCommitmentPoint {
   byCard: Record<string, number>;
 }
 
+export type FixedCommitmentSource = "RECURRING_TEMPLATE" | "FIXED_CATEGORY_AVG";
+
+export interface EstimatedFixedCommitmentItem {
+  key: string;
+  label: string;
+  categoryId: string | null;
+  source: FixedCommitmentSource;
+  montoMensualArs: number;
+  montoMensualUsd: number;
+  monthsSampled?: number;
+}
+
+export interface FutureCommitmentWithFixedPoint {
+  periodo: string;
+  label: string;
+  cuotasArs: number;
+  cuotasUsd: number;
+  fijosAdicionalesArs: number;
+  fijosAdicionalesUsd: number;
+  totalComprometidoArs: number;
+  totalComprometidoUsd: number;
+  libreEstimadoArs: number | null;
+  libreEstimadoUsd: number | null;
+}
+
+export interface FutureCommitmentsWithFixedSummary {
+  totalMensualFijosArs: number;
+  totalMensualFijosUsd: number;
+  items: EstimatedFixedCommitmentItem[];
+  estimatedMonthlyIncomeArs: number;
+  estimatedMonthlyIncomeUsd: number;
+  incomeSourcePeriod: string | null;
+  months: FutureCommitmentWithFixedPoint[];
+}
+
 export interface ReleasedInstallmentPlanItem {
   planId: string;
   descripcion: string;

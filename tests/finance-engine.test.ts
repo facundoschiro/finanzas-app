@@ -26,6 +26,7 @@ import {
   getFutureInstallmentReleases,
   suggestFirstStatementPeriod,
 } from "../src/lib/finance/installments";
+import { calculateFutureCommitmentsWithFixed } from "../src/lib/finance/fixed-commitments";
 import {
   normalizeCategoryNameKey,
   parseAndValidateLocalBackup,
@@ -2622,4 +2623,393 @@ test("Formato y parseo de fechas en formato argentino dd/mm/aaaa", () => {
   assert.equal(parseDateDisplayToIso("31/02/2026"), null);
   assert.equal(parseDateDisplayToIso("29/02/2026"), null);
   assert.equal(parseDateDisplayToIso(""), null);
+});
+
+test("Opción B: proyección Cuotas + Fijos mezcla recurrentes y fijos por categoría sin contaminar con variables ni duplicar", () => {
+  const wsId = "ws-opt-b";
+  const card = {
+    id: "card-1",
+    workspace_id: wsId,
+    owner_user_id: "u1",
+    nombre: "Visa",
+    dia_cierre_habitual: 20,
+    dia_vencimiento_habitual: 4,
+  };
+
+  const categories = [
+    { id: "cat-viv", workspace_id: null, nombre: "Vivienda y Servicios", color: "#0284c7", icono: "Home", es_fijo_default: true, es_necesario_default: true },
+    { id: "cat-super", workspace_id: null, nombre: "Supermercado", color: "#16a34a", icono: "ShoppingCart", es_fijo_default: false, es_necesario_default: true },
+    { id: "cat-comb", workspace_id: null, nombre: "Combustible", color: "#d97706", icono: "Fuel", es_fijo_default: true, es_necesario_default: true },
+    { id: "cat-entr", workspace_id: null, nombre: "Entretenimiento", color: "#a855f7", icono: "Tv", es_fijo_default: true, es_necesario_default: false },
+  ];
+
+  // Capa 1: plantilla activa de Alquiler ($600k)
+  const recurringTemplates = [
+    {
+      id: "tpl-alq",
+      workspace_id: wsId,
+      tipo: "EGRESO" as const,
+      descripcion: "Alquiler depto",
+      monto: 600000,
+      moneda: "ARS" as const,
+      category_id: "cat-viv",
+      metodo_pago: "TRANSFERENCIA" as const,
+      es_necesario: true,
+      dia_habitual: 5,
+      activo: true,
+    },
+  ];
+
+  // Movimientos históricos en Oct, Nov y Dic 2026:
+  // - Vivienda: "Alquiler depto" ($600k, coincide con plantilla -> NO se duplica) + "Internet Fibra" ($40k fijo -> SÍ queda)
+  // - Supermercado (Dic): "Compra del mes" es_fijo=true ($280k) + "Juntada" es_fijo=false ($65k -> EXCLUIDO)
+  // - Combustible (Oct y Nov, Dic vacío): Oct $80k + $95k = $175k; Nov $110k + $120k = $230k -> prom 2M = $202.5k
+  // - Ingreso en Dic 2026: $2.000.000
+  const transactions = [
+    // Octubre 2026
+    {
+      id: "tx-comb-oct-1",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "YPF nafta",
+      monto: 80000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-comb",
+      metodo_pago: "DEBITO" as const,
+      fecha: "2026-10-05",
+      periodo_presupuestario: "2026-10",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-comb-oct-2",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Shell nafta",
+      monto: 95000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-comb",
+      metodo_pago: "DEBITO" as const,
+      fecha: "2026-10-20",
+      periodo_presupuestario: "2026-10",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    // Noviembre 2026
+    {
+      id: "tx-comb-nov-1",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "YPF nafta",
+      monto: 110000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-comb",
+      metodo_pago: "DEBITO" as const,
+      fecha: "2026-11-06",
+      periodo_presupuestario: "2026-11",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-comb-nov-2",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Axion nafta",
+      monto: 120000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-comb",
+      metodo_pago: "DEBITO" as const,
+      fecha: "2026-11-22",
+      periodo_presupuestario: "2026-11",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    // Diciembre 2026
+    {
+      id: "tx-ing-dic",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "INGRESO" as const,
+      descripcion: "Sueldo Dic",
+      monto: 2000000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: null,
+      metodo_pago: "TRANSFERENCIA" as const,
+      fecha: "2026-12-01",
+      periodo_presupuestario: "2026-12",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-alq-dic",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Alquiler depto",
+      monto: 600000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-viv",
+      metodo_pago: "TRANSFERENCIA" as const,
+      fecha: "2026-12-02",
+      periodo_presupuestario: "2026-12",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-net-dic",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Internet Fibra",
+      monto: 40000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-viv",
+      metodo_pago: "DEBITO" as const,
+      fecha: "2026-12-02",
+      periodo_presupuestario: "2026-12",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-super-fijo-dic",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Compra del mes",
+      monto: 280000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: "cat-super",
+      metodo_pago: "DEBITO" as const,
+      fecha: "2026-12-03",
+      periodo_presupuestario: "2026-12",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+    {
+      id: "tx-super-var-dic",
+      workspace_id: wsId,
+      created_by_user_id: "u1",
+      paid_by_user_id: "u1",
+      tipo: "EGRESO" as const,
+      descripcion: "Juntada amigos (boludeces)",
+      monto: 65000,
+      moneda: "ARS" as const,
+      fx_rate_snapshot: 1500,
+      es_fijo: false,
+      es_necesario: false,
+      category_id: "cat-super",
+      metodo_pago: "TRANSFERENCIA" as const,
+      fecha: "2026-12-03",
+      periodo_presupuestario: "2026-12",
+      estado: "CONFIRMADO" as const,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+      linked_transaction_id: null,
+    },
+  ];
+
+  // Tarjeta:
+  // - Plan 3 cuotas (Dic 26 y Ene 27 pendientes de $100k cada una): es_fijo=false -> solo entra en Cuotas, no en piso fijo
+  // - Suscripción Netflix 1 pago fija ($15k, pendiente en Dic 26): entra en piso fijo ($15k) y se descuenta de fijosAdicionalesArs en Dic 26
+  const plans = [
+    {
+      id: "plan-cuotas",
+      workspace_id: wsId,
+      card_id: card.id,
+      paid_by_user_id: "u1",
+      descripcion: "Zapatillas",
+      monto_total: 300000,
+      moneda: "ARS" as const,
+      cantidad_cuotas: 3,
+      fecha_compra: "2026-10-10",
+      es_fijo: false,
+      es_necesario: false,
+      category_id: null,
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+    },
+    {
+      id: "plan-netflix-1p",
+      workspace_id: wsId,
+      card_id: card.id,
+      paid_by_user_id: "u1",
+      descripcion: "Netflix",
+      monto_total: 15000,
+      moneda: "ARS" as const,
+      cantidad_cuotas: 1,
+      fecha_compra: "2026-12-01",
+      es_fijo: true,
+      es_necesario: false,
+      category_id: "cat-entr",
+      origen_fondos: null,
+      modo_reintegro: "NO_APLICA" as const,
+      estado_reintegro: "NO_APLICA" as const,
+    },
+  ];
+
+  const installments = [
+    {
+      id: "inst-q2",
+      plan_id: "plan-cuotas",
+      numero_cuota: 2,
+      monto_cuota: 100000,
+      periodo_resumen: "2026-12",
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+    {
+      id: "inst-q3",
+      plan_id: "plan-cuotas",
+      numero_cuota: 3,
+      monto_cuota: 100000,
+      periodo_resumen: "2027-01",
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+    {
+      id: "inst-nf",
+      plan_id: "plan-netflix-1p",
+      numero_cuota: 1,
+      monto_cuota: 15000,
+      periodo_resumen: "2026-12",
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+  ];
+
+  const futureCommitments = getFutureCardCommitments({
+    plans,
+    installments,
+    cards: [card],
+    workspaceId: wsId,
+    startPeriod: "2026-12",
+    monthsCount: 12,
+    currentFxRate: 1500,
+  });
+
+  const result = calculateFutureCommitmentsWithFixed({
+    workspaceId: wsId,
+    startPeriod: "2026-12",
+    currentFxRate: 1500,
+    futureCommitments,
+    recurringTemplates,
+    transactions,
+    plans,
+    installments,
+    categories,
+  });
+
+  // Esperado en Fijos mensuales:
+  // - Alquiler depto (plantilla): 600,000
+  // - Supermercado (solo es_fijo=true, excluye los 65k de juntada): 280,000
+  // - Combustible (prom Oct 175k + Nov 230k = 202,500): 202,500
+  // - Vivienda y Servicios (solo Internet 40,000; Alquiler ya deduplicado): 40,000
+  // - Entretenimiento (Netflix 1 pago es_fijo=true): 15,000
+  // Total = 1,137,500
+  assert.equal(result.totalMensualFijosArs, 1137500);
+  assert.equal(result.estimatedMonthlyIncomeArs, 2000000);
+  assert.equal(result.incomeSourcePeriod, "2026-12");
+
+  const tplItem = result.items.find((i) => i.key === "tpl-tpl-alq");
+  assert.equal(tplItem?.montoMensualArs, 600000);
+  assert.equal(tplItem?.source, "RECURRING_TEMPLATE");
+
+  const superItem = result.items.find((i) => i.categoryId === "cat-super");
+  assert.equal(superItem?.montoMensualArs, 280000);
+  assert.equal(superItem?.monthsSampled, 1);
+
+  const combItem = result.items.find((i) => i.categoryId === "cat-comb");
+  assert.equal(combItem?.montoMensualArs, 202500);
+  assert.equal(combItem?.monthsSampled, 2);
+
+  const vivItem = result.items.find(
+    (i) => i.categoryId === "cat-viv" && i.source === "FIXED_CATEGORY_AVG"
+  );
+  assert.equal(vivItem?.montoMensualArs, 40000);
+
+  const entrItem = result.items.find((i) => i.categoryId === "cat-entr");
+  assert.equal(entrItem?.montoMensualArs, 15000);
+
+  // Mes 0 (Dic 26): cuotas = 100k + 15k = 115k; Netflix 15k se resta de fijosAdicionales (1,137,500 - 15k = 1,122,500) -> total = 1,237,500; libre = 762,500
+  assert.equal(result.months[0].cuotasArs, 115000);
+  assert.equal(result.months[0].fijosAdicionalesArs, 1122500);
+  assert.equal(result.months[0].totalComprometidoArs, 1237500);
+  assert.equal(result.months[0].libreEstimadoArs, 762500);
+
+  // Mes 1 (Ene 27): cuota 100k + fijos 1,137,500 = 1,237,500; libre = 762,500
+  assert.equal(result.months[1].cuotasArs, 100000);
+  assert.equal(result.months[1].fijosAdicionalesArs, 1137500);
+  assert.equal(result.months[1].totalComprometidoArs, 1237500);
+  assert.equal(result.months[1].libreEstimadoArs, 762500);
+
+  // Mes 2 (Feb 27): cuotas = 0 -> total = 1,137,500; libre = 862,500 (sube al liberarse las cuotas)
+  assert.equal(result.months[2].cuotasArs, 0);
+  assert.equal(result.months[2].fijosAdicionalesArs, 1137500);
+  assert.equal(result.months[2].totalComprometidoArs, 1137500);
+  assert.equal(result.months[2].libreEstimadoArs, 862500);
 });

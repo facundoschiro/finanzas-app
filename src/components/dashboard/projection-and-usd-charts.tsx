@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { CalendarCheck2 } from "lucide-react";
+import { CalendarCheck2, ChevronDown, ChevronUp } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -10,6 +10,7 @@ import {
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -27,7 +28,13 @@ interface CommitmentsTooltipEntry {
   name?: string | number;
   value?: number | string | Array<number | string>;
   color?: string;
-  payload?: { total?: number };
+  payload?: {
+    total?: number;
+    cuotas?: number;
+    fijos?: number;
+    libre?: number | null;
+    income?: number;
+  };
 }
 
 function CommitmentsTooltip({
@@ -35,23 +42,102 @@ function CommitmentsTooltip({
   payload,
   label,
   isDark,
+  currency,
+  includeFixed,
 }: {
   active?: boolean;
   payload?: readonly CommitmentsTooltipEntry[];
   label?: string | number;
   isDark: boolean;
+  currency: Currency;
+  includeFixed: boolean;
 }) {
   if (!active || !payload || payload.length === 0) return null;
 
+  const row = payload[0]?.payload;
   const fallbackSum = payload.reduce(
     (acc, item) => acc + (Number(item.value ?? 0) || 0),
     0
   );
-  const rawTotal = payload[0]?.payload?.total;
+  const rawTotal = row?.total;
   const total =
     typeof rawTotal === "number" && Number.isFinite(rawTotal)
       ? rawTotal
       : fallbackSum;
+
+  if (includeFixed && row) {
+    const cuotas = Number(row.cuotas ?? 0) || 0;
+    const fijos = Number(row.fijos ?? 0) || 0;
+    const income = Number(row.income ?? 0) || 0;
+    const libre = typeof row.libre === "number" ? row.libre : null;
+    const librePct =
+      income > 0 && libre !== null ? Math.round((libre / income) * 100) : null;
+
+    return (
+      <div
+        className={`min-w-[220px] rounded-xl border px-3 py-2.5 text-xs ${
+          isDark
+            ? "border-[#2a3446] bg-[#11161f] text-[#f3f4f6]"
+            : "border-[#e2dfd6] bg-white text-[#111318] shadow-[0_8px_20px_rgba(17,19,24,0.08)]"
+        }`}
+      >
+        <p className="mb-1.5 font-bold">{label}</p>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1.5 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: isDark ? "#818cf8" : "#4f46e5" }}
+              />
+              Cuotas tarjetas
+            </span>
+            <span className="font-mono-num font-semibold">
+              {formatMoney(cuotas, currency)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1.5 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: isDark ? "#fbbf24" : "#d97706" }}
+              />
+              Fijos estimados
+            </span>
+            <span className="font-mono-num font-semibold">
+              {formatMoney(fijos, currency)}
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[#e2dfd6] pt-1.5 font-bold dark:border-[#2a3446]">
+            <span>Total comprometido</span>
+            <span className="font-mono-num">{formatMoney(total, currency)}</span>
+          </div>
+          {income > 0 && libre !== null && (
+            <div className="mt-1 space-y-1 border-t border-[#e2dfd6] pt-1.5 dark:border-[#2a3446]">
+              <div className="flex items-center justify-between gap-4 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                <span>Ingreso base</span>
+                <span className="font-mono-num">
+                  {formatMoney(income, currency)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4 font-bold">
+                <span>Plata libre estimada</span>
+                <span
+                  className={`font-mono-num ${
+                    libre >= 0
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {formatMoney(libre, currency)}
+                  {librePct !== null ? ` (${librePct}%)` : ""}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const visibleItems = payload.filter(
     (item) => (Number(item.value ?? 0) || 0) > 0
@@ -87,14 +173,14 @@ function CommitmentsTooltip({
                 {item.name}
               </span>
               <span className="font-mono-num font-semibold">
-                {formatMoney(Number(item.value ?? 0) || 0, "ARS")}
+                {formatMoney(Number(item.value ?? 0) || 0, currency)}
               </span>
             </div>
           ))}
           <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[#e2dfd6] pt-1.5 font-bold dark:border-[#2a3446]">
             <span>Total</span>
             <span className="font-mono-num">
-              {formatMoney(total, "ARS")}
+              {formatMoney(total, currency)}
             </span>
           </div>
         </div>
@@ -189,16 +275,19 @@ function ReleasesTooltip({
 export function ProjectionAndUsdCharts() {
   const {
     futureCommitments,
+    futureCommitmentsWithFixed,
     futureInstallmentReleases,
     historicalUsdSeries,
     displayCurrency,
+    currentFxRate,
     theme,
-    state,
   } = useFinance();
 
   const [selectedReleasePeriod, setSelectedReleasePeriod] = useState<string | null>(
     null
   );
+  const [includeFixed, setIncludeFixed] = useState(false);
+  const [showFixedBreakdown, setShowFixedBreakdown] = useState(false);
 
   const isDark = theme === "dark";
   const cardPalette = isDark ? CARD_PALETTE_DARK : CARD_PALETTE_LIGHT;
@@ -211,20 +300,63 @@ export function ProjectionAndUsdCharts() {
     return Array.from(names);
   }, [futureCommitments]);
 
+  const fxDivisor = currentFxRate > 0 ? currentFxRate : 1;
+
   const commitmentsChartData = useMemo(
     () =>
       futureCommitments.map((pt) => {
         const row: Record<string, string | number> = {
           label: pt.label,
-          total: pt.totalArs,
+          total: displayCurrency === "USD" ? pt.totalUsd : pt.totalArs,
         };
         for (const name of cardNames) {
-          row[name] = pt.byCard[name] ?? 0;
+          const arsVal = pt.byCard[name] ?? 0;
+          row[name] =
+            displayCurrency === "USD"
+              ? Number((arsVal / fxDivisor).toFixed(2))
+              : arsVal;
         }
         return row;
       }),
-    [futureCommitments, cardNames]
+    [futureCommitments, cardNames, displayCurrency, fxDivisor]
   );
+
+  const incomeDisplay =
+    displayCurrency === "USD"
+      ? futureCommitmentsWithFixed.estimatedMonthlyIncomeUsd
+      : futureCommitmentsWithFixed.estimatedMonthlyIncomeArs;
+
+  const monthlyFixedDisplay =
+    displayCurrency === "USD"
+      ? futureCommitmentsWithFixed.totalMensualFijosUsd
+      : futureCommitmentsWithFixed.totalMensualFijosArs;
+
+  const fixedChartData = useMemo(
+    () =>
+      futureCommitmentsWithFixed.months.map((m) => ({
+        label: m.label,
+        cuotas: displayCurrency === "USD" ? m.cuotasUsd : m.cuotasArs,
+        fijos:
+          displayCurrency === "USD"
+            ? m.fijosAdicionalesUsd
+            : m.fijosAdicionalesArs,
+        total:
+          displayCurrency === "USD"
+            ? m.totalComprometidoUsd
+            : m.totalComprometidoArs,
+        libre:
+          displayCurrency === "USD" ? m.libreEstimadoUsd : m.libreEstimadoArs,
+        income: incomeDisplay,
+      })),
+    [futureCommitmentsWithFixed.months, displayCurrency, incomeDisplay]
+  );
+
+  const firstFixedMonth = fixedChartData[0] ?? null;
+  const fixedYMax = useMemo(() => {
+    const maxBar = fixedChartData.reduce((mx, r) => Math.max(mx, r.total), 0);
+    const peak = Math.max(maxBar, incomeDisplay);
+    return peak > 0 ? Math.ceil(peak * 1.12) : undefined;
+  }, [fixedChartData, incomeDisplay]);
 
   const releasesChartData = useMemo<ReleasesChartRow[]>(
     () =>
@@ -286,62 +418,244 @@ export function ProjectionAndUsdCharts() {
     <div className="space-y-5">
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
             Sueldo comprometido a futuro (12 meses)
           </h3>
+          <div className="inline-flex shrink-0 self-start rounded-xl border border-[#e2dfd6] bg-[#f5f4f0] p-0.5 text-xs font-semibold sm:self-auto dark:border-[#1f2735] dark:bg-[#0d1118]">
+            <button
+              type="button"
+              onClick={() => {
+                setIncludeFixed(false);
+                setShowFixedBreakdown(false);
+              }}
+              className={`rounded-lg px-2.5 py-1 transition ${
+                !includeFixed
+                  ? "bg-white text-[#111318] shadow-2xs dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                  : "text-[#747b88] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
+              }`}
+            >
+              Solo cuotas
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncludeFixed(true)}
+              className={`rounded-lg px-2.5 py-1 transition ${
+                includeFixed
+                  ? "bg-white text-[#111318] shadow-2xs dark:bg-[#171d29] dark:text-[#f3f4f6]"
+                  : "text-[#747b88] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
+              }`}
+            >
+              + Fijos
+            </button>
+          </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {includeFixed && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowFixedBreakdown((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950"
+                >
+                  <span>
+                    Fijos est.:{" "}
+                    <span className="font-mono-num font-bold">
+                      {formatMoney(monthlyFixedDisplay, displayCurrency)}/mes
+                    </span>
+                  </span>
+                  {showFixedBreakdown ? (
+                    <ChevronUp className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0" />
+                  )}
+                </button>
+
+                {incomeDisplay > 0 &&
+                  firstFixedMonth &&
+                  firstFixedMonth.libre !== null && (
+                    <Badge
+                      variant={firstFixedMonth.libre >= 0 ? "success" : "danger"}
+                      className="text-[11px]"
+                    >
+                      Libre {firstFixedMonth.label}:{" "}
+                      <span className="font-mono-num">
+                        {formatMoney(firstFixedMonth.libre, displayCurrency)}
+                      </span>
+                    </Badge>
+                  )}
+              </div>
+
+              {showFixedBreakdown && (
+                <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-2.5 text-xs dark:border-[#1f2735] dark:bg-[#171d29]">
+                  {futureCommitmentsWithFixed.items.length === 0 ? (
+                    <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                      Sin plantillas recurrentes ni gastos marcados como Fijo en los últimos meses.
+                    </p>
+                  ) : (
+                    <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
+                      {futureCommitmentsWithFixed.items.map((item) => {
+                        const val =
+                          displayCurrency === "USD"
+                            ? item.montoMensualUsd
+                            : item.montoMensualArs;
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate font-medium text-[#111318] dark:text-[#f3f4f6]">
+                                {item.label}
+                              </span>
+                              <span className="shrink-0 rounded-md border border-[#e2dfd6] bg-white px-1.5 py-0.5 text-[10px] text-[#747b88] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#9ca3af]">
+                                {item.source === "RECURRING_TEMPLATE"
+                                  ? "Recurrente"
+                                  : `Fijo (prom. ${item.monthsSampled ?? 1}m)`}
+                              </span>
+                            </div>
+                            <span className="font-mono-num shrink-0 font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                              {formatMoney(val, displayCurrency)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="h-64 w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={commitmentsChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
-                <XAxis
-                  dataKey="label"
-                  tick={chartTickStyle}
-                  stroke={chartGridStroke}
-                  minTickGap={16}
-                />
-                <YAxis
-                  tick={chartTickStyle}
-                  stroke={chartGridStroke}
-                  tickFormatter={(v) =>
-                    v >= 1000000
-                      ? `${(v / 1000000).toFixed(1)}M`
-                      : `${Math.round(v / 1000)}k`
-                  }
-                />
-                <Tooltip
-                  content={(props) => (
-                    <CommitmentsTooltip
-                      active={props.active}
-                      label={props.label}
-                      payload={props.payload as readonly CommitmentsTooltipEntry[] | undefined}
-                      isDark={isDark}
+              {includeFixed ? (
+                <ComposedChart data={fixedChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+                  <XAxis
+                    dataKey="label"
+                    tick={chartTickStyle}
+                    stroke={chartGridStroke}
+                    minTickGap={16}
+                  />
+                  <YAxis
+                    tick={chartTickStyle}
+                    stroke={chartGridStroke}
+                    domain={fixedYMax ? [0, fixedYMax] : undefined}
+                    tickFormatter={(v) =>
+                      displayCurrency === "USD"
+                        ? `U$S ${v}`
+                        : v >= 1000000
+                          ? `${(v / 1000000).toFixed(1)}M`
+                          : `${Math.round(v / 1000)}k`
+                    }
+                  />
+                  <Tooltip
+                    content={(props) => (
+                      <CommitmentsTooltip
+                        active={props.active}
+                        label={props.label}
+                        payload={
+                          props.payload as
+                            | readonly CommitmentsTooltipEntry[]
+                            | undefined
+                        }
+                        isDark={isDark}
+                        currency={displayCurrency}
+                        includeFixed
+                      />
+                    )}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11, color: chartTickStyle.fill }} />
+                  {incomeDisplay > 0 && (
+                    <ReferenceLine
+                      y={incomeDisplay}
+                      stroke={isDark ? "#34d399" : "#059669"}
+                      strokeDasharray="5 4"
+                      strokeWidth={1.5}
+                      label={{
+                        value: "Ingreso",
+                        position: "insideTopRight",
+                        fill: isDark ? "#34d399" : "#059669",
+                        fontSize: 10,
+                        fontWeight: 600,
+                      }}
                     />
                   )}
-                />
-                <Legend wrapperStyle={{ fontSize: 11, color: chartTickStyle.fill }} />
-                {cardNames.length === 0 ? (
                   <Bar
-                    dataKey="total"
-                    name="Sin cuotas"
-                    fill={isDark ? "#2a3446" : "#d6d3cb"}
+                    dataKey="cuotas"
+                    name="Cuotas tarjetas"
+                    stackId="commitments"
+                    fill={isDark ? "#818cf8" : "#4f46e5"}
+                    radius={[0, 0, 0, 0]}
                   />
-                ) : (
-                  cardNames.map((name, idx) => (
+                  <Bar
+                    dataKey="fijos"
+                    name="Fijos estimados"
+                    stackId="commitments"
+                    fill={isDark ? "#fbbf24" : "#d97706"}
+                    radius={[4, 4, 0, 0]}
+                  />
+                </ComposedChart>
+              ) : (
+                <BarChart data={commitmentsChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+                  <XAxis
+                    dataKey="label"
+                    tick={chartTickStyle}
+                    stroke={chartGridStroke}
+                    minTickGap={16}
+                  />
+                  <YAxis
+                    tick={chartTickStyle}
+                    stroke={chartGridStroke}
+                    tickFormatter={(v) =>
+                      displayCurrency === "USD"
+                        ? `U$S ${v}`
+                        : v >= 1000000
+                          ? `${(v / 1000000).toFixed(1)}M`
+                          : `${Math.round(v / 1000)}k`
+                    }
+                  />
+                  <Tooltip
+                    content={(props) => (
+                      <CommitmentsTooltip
+                        active={props.active}
+                        label={props.label}
+                        payload={
+                          props.payload as
+                            | readonly CommitmentsTooltipEntry[]
+                            | undefined
+                        }
+                        isDark={isDark}
+                        currency={displayCurrency}
+                        includeFixed={false}
+                      />
+                    )}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11, color: chartTickStyle.fill }} />
+                  {cardNames.length === 0 ? (
                     <Bar
-                      key={name}
-                      dataKey={name}
-                      stackId="cards"
-                      fill={cardPalette[idx % cardPalette.length]}
-                      radius={
-                        idx === cardNames.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]
-                      }
+                      dataKey="total"
+                      name="Sin cuotas"
+                      fill={isDark ? "#2a3446" : "#d6d3cb"}
                     />
-                  ))
-                )}
-              </BarChart>
+                  ) : (
+                    cardNames.map((name, idx) => (
+                      <Bar
+                        key={name}
+                        dataKey={name}
+                        stackId="cards"
+                        fill={cardPalette[idx % cardPalette.length]}
+                        radius={
+                          idx === cardNames.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]
+                        }
+                      />
+                    ))
+                  )}
+                </BarChart>
+              )}
             </ResponsiveContainer>
           </div>
         </CardContent>
@@ -367,7 +681,7 @@ export function ProjectionAndUsdCharts() {
                 <YAxis
                   tick={chartTickStyle}
                   stroke={chartGridStroke}
-                  tickFormatter={(v) => `$${v}`}
+                  tickFormatter={(v) => `U$S ${v}`}
                 />
                 <Tooltip
                   contentStyle={chartTooltipStyle}
@@ -456,7 +770,7 @@ export function ProjectionAndUsdCharts() {
                       stroke={chartGridStroke}
                       tickFormatter={(v) =>
                         displayCurrency === "USD"
-                          ? `$${v}`
+                          ? `U$S ${v}`
                           : v >= 1000000
                             ? `${(v / 1000000).toFixed(1)}M`
                             : `${Math.round(v / 1000)}k`

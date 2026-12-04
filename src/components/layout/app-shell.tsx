@@ -105,8 +105,8 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-[#f5f4f0] pb-[calc(5.25rem+env(safe-area-inset-bottom))] text-[#111318] lg:flex lg:pb-0 dark:bg-[#0a0d12] dark:text-[#f3f4f6]">
       {/* SIDEBAR DESKTOP */}
-      <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#e2dfd6] lg:bg-white dark:lg:border-[#1f2735] dark:lg:bg-[#11161f]">
-        <div className="border-b border-[#e2dfd6] px-5 py-4 dark:border-[#1f2735]">
+      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-64 lg:shrink-0 lg:flex-col lg:border-r lg:border-[#e2dfd6] lg:bg-white dark:lg:border-[#1f2735] dark:lg:bg-[#11161f]">
+        <div className="shrink-0 border-b border-[#e2dfd6] px-5 py-4 dark:border-[#1f2735]">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#1f2735]/10 bg-[#111318] text-xs font-bold tracking-tight text-emerald-400 dark:border-emerald-500/20 dark:bg-[#171d29]">
               BF
@@ -131,7 +131,7 @@ export function AppShell() {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -154,7 +154,7 @@ export function AppShell() {
         </nav>
 
         {/* BILLETERA EFECTIVO & DÓLAR EN SIDEBAR */}
-        <div className="space-y-2.5 border-t border-[#e2dfd6] p-4 dark:border-[#1f2735]">
+        <div className="shrink-0 space-y-2.5 border-t border-[#e2dfd6] p-4 dark:border-[#1f2735]">
           <div className="rounded-xl border border-[#e2dfd6] bg-[#f5f4f0]/75 p-3 dark:border-[#1f2735] dark:bg-[#171d29]">
             <div className="flex items-center justify-between text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
               <span>Efectivo en billetera</span>
@@ -270,13 +270,35 @@ export function AppShell() {
                 )}
               </div>
 
-              <input
-                type="month"
-                aria-label="Período mensual"
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="font-mono-num rounded-xl border border-[#e2dfd6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#111318] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#f3f4f6]"
-              />
+              <div className="inline-flex items-center overflow-hidden rounded-xl border border-[#e2dfd6] bg-white dark:border-[#1f2735] dark:bg-[#11161f]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPeriod(addMonthsToPeriod(selectedPeriod, -1))}
+                  aria-label="Mes anterior"
+                  title="Mes anterior"
+                  className="px-2 py-1.5 text-[#49505b] transition hover:bg-[#f5f4f0] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <input
+                  type="month"
+                  aria-label="Período mensual"
+                  value={selectedPeriod}
+                  onChange={(e) => {
+                    if (e.target.value) setSelectedPeriod(e.target.value);
+                  }}
+                  className="font-mono-num border-x border-[#e2dfd6] bg-transparent px-2 py-1.5 text-xs font-semibold text-[#111318] focus:outline-none dark:border-[#1f2735] dark:text-[#f3f4f6]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedPeriod(addMonthsToPeriod(selectedPeriod, 1))}
+                  aria-label="Mes siguiente"
+                  title="Mes siguiente"
+                  className="px-2 py-1.5 text-[#49505b] transition hover:bg-[#f5f4f0] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
               <div className="flex rounded-xl border border-[#e2dfd6] bg-white p-0.5 text-xs font-semibold dark:border-[#1f2735] dark:bg-[#11161f]">
                 {(["ARS", "USD"] as const).map((c) => (
