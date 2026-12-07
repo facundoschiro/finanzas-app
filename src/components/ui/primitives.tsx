@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Calendar, X } from "lucide-react";
+import { AlertTriangle, Calendar, X } from "lucide-react";
 import { cn, formatDateDisplay, parseDateDisplayToIso } from "@/lib/utils";
 
 export function Card({
@@ -76,6 +76,81 @@ export function Badge({
     >
       {children}
     </span>
+  );
+}
+
+export function ExpenseClassificationBadge({
+  esFijo,
+  esNecesario,
+  compact = false,
+}: {
+  esFijo: boolean;
+  esNecesario: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <Badge
+      variant={esNecesario ? "info" : "warning"}
+      className={cn(
+        "shrink-0 font-semibold",
+        compact ? "px-2 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]"
+      )}
+    >
+      {esFijo ? "Fijo" : "Variable"} · {esNecesario ? "Necesario" : "Evitable"}
+    </Badge>
+  );
+}
+
+export function ConfirmDeleteModal({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel = "Eliminar",
+  loading = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void> | void;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  loading?: boolean;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      maxWidthClass="sm:max-w-md"
+      preventClose={loading}
+    >
+      <div className="space-y-4">
+        <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 text-xs text-rose-900 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <p className="leading-relaxed">{description}</p>
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onClose}
+            className="rounded-xl border border-[#e2dfd6] bg-white px-4 py-2 text-xs font-semibold text-[#49505b] transition hover:bg-[#faf9f6] disabled:opacity-50 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db] dark:hover:bg-[#1f2735]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onConfirm()}
+            className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+          >
+            {loading ? "Eliminando..." : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

@@ -818,6 +818,9 @@ export function reconcileParsedPdfEntries(params: {
     const match = matchedByIndex.get(idx);
 
     const rule = applyKeywordRules(entry.descripcion, rules, workspaceId);
+    const looksLikeSalary =
+      entry.tipo === "INGRESO" &&
+      /\b(sueldo|haberes|honorarios?|salario)\b/i.test(entry.descripcion);
 
     return {
       id: uid,
@@ -830,7 +833,7 @@ export function reconcileParsedPdfEntries(params: {
       includeTaxInCardOverride: false,
       category_id:
         rule?.category_id ??
-        (entry.tipo === "INGRESO" ? incomeCategoryId : null),
+        (looksLikeSalary ? incomeCategoryId : null),
       es_fijo: rule?.es_fijo ?? Boolean(entry.cuotaActual),
       es_necesario: rule?.es_necesario ?? true,
       metodo_pago: entry.metodo_pago,

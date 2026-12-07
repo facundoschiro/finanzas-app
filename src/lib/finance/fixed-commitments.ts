@@ -4,6 +4,7 @@ import {
   getEffectiveTransactionPeriod,
 } from "@/lib/utils";
 import type {
+  BaseIncomeSourceKind,
   Category,
   Currency,
   EstimatedFixedCommitmentItem,
@@ -274,25 +275,57 @@ export function calculateFutureCommitmentsWithFixed(params: {
   );
   const totalMensualFijosUsd = Number((totalMensualFijosArs / fx).toFixed(2));
 
-  // Estimated monthly income: sum of INGRESO transactions in the latest active income period <= startPeriod
-  let incomeSourcePeriod: string | null = null;
-  const incomePeriods = new Set<string>();
-  for (const tx of wsTransactions) {
-    if (tx.tipo !== "INGRESO" || tx.monto <= 0) continue;
+  // Estimated monthly base income:
+  // Priority 1: INGRESO classified under "Sueldo y Honorarios" (excludes one-off transfers/gifts/reimbursements)
+  // Priority 2: Fallback to INGRESO whose description mentions sueldo/haberes/honorarios/salario
+  // Priority 3: Fallback to all INGRESO in the latest active income period <= startPeriod
+  const salaryCategoryIds = new Set<string>(
+    categories
+      .filter((c) => c.id === "cat-sueldo" || /sueldo|honorar/i.test(c.nombre))
+      .map((c) => c.id)
+  );
+  const isSalaryDescription = (desc: string) =>
+    /\b(sueldo|haberes|honorarios?|salario)\b/i.test(normalizeText(desc));
+
+  const windowIncomes = wsTransactions.filter((tx) => {
+    if (tx.tipo !== "INGRESO" || tx.monto <= 0) return false;
     const p = getEffectiveTransactionPeriod(tx);
-    if (p >= minPeriod && p <= startPeriod) {
-      incomePeriods.add(p);
-    }
+    return p >= minPeriod && p <= startPeriod;
+  });
+
+  const salaryCategoryIncomes = windowIncomes.filter(
+    (tx) => tx.category_id !== null && salaryCategoryIds.has(tx.category_id)
+  );
+  const salaryKeywordIncomes =
+    salaryCategoryIncomes.length === 0
+      ? windowIncomes.filter((tx) => isSalaryDescription(tx.descripcion))
+      : [];
+
+  let incomeSourceKind: BaseIncomeSourceKind = "NONE";
+  let selectedIncomePool: Transaction[] = [];
+  if (salaryCategoryIncomes.length > 0) {
+    incomeSourceKind = "SALARY_CATEGORY";
+    selectedIncomePool = salaryCategoryIncomes;
+  } else if (salaryKeywordIncomes.length > 0) {
+    incomeSourceKind = "SALARY_KEYWORD";
+    selectedIncomePool = salaryKeywordIncomes;
+  } else if (windowIncomes.length > 0) {
+    incomeSourceKind = "ALL_INCOME";
+    selectedIncomePool = windowIncomes;
   }
-  if (incomePeriods.size > 0) {
+
+  let incomeSourcePeriod: string | null = null;
+  if (selectedIncomePool.length > 0) {
+    const periods = new Set<string>(
+      selectedIncomePool.map((tx) => getEffectiveTransactionPeriod(tx))
+    );
     incomeSourcePeriod =
-      Array.from(incomePeriods).sort((a, b) => b.localeCompare(a))[0] ?? null;
+      Array.from(periods).sort((a, b) => b.localeCompare(a))[0] ?? null;
   }
 
   let estimatedIncomeRawArs = 0;
   if (incomeSourcePeriod) {
-    for (const tx of wsTransactions) {
-      if (tx.tipo !== "INGRESO" || tx.monto <= 0) continue;
+    for (const tx of selectedIncomePool) {
       if (getEffectiveTransactionPeriod(tx) === incomeSourcePeriod) {
         estimatedIncomeRawArs += convertAmount(
           tx.monto,
@@ -365,6 +398,7 @@ export function calculateFutureCommitmentsWithFixed(params: {
     estimatedMonthlyIncomeArs,
     estimatedMonthlyIncomeUsd,
     incomeSourcePeriod,
+    incomeSourceKind,
     months,
   };
 }

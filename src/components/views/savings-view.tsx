@@ -25,6 +25,7 @@ import {
   Card,
   CardContent,
   CardHeader,
+  ConfirmDeleteModal,
   Modal,
   ProgressBar,
 } from "@/components/ui/primitives";
@@ -58,6 +59,8 @@ export function SavingsView() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [customAddId, setCustomAddId] = useState<string | null>(null);
   const [customAddAmount, setCustomAddAmount] = useState("");
+  const [goalToDelete, setGoalToDelete] = useState<SavingsGoal | null>(null);
+  const [deletingGoal, setDeletingGoal] = useState(false);
 
   // Modal Asignación Manual de Ahorro Libre
   const [manualAllocOpen, setManualAllocOpen] = useState(false);
@@ -820,7 +823,7 @@ export function SavingsView() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteSavingsGoal(goal.id)}
+                          onClick={() => setGoalToDelete(goal)}
                           aria-label={`Eliminar ${goal.nombre}`}
                           className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
                         >
@@ -1447,6 +1450,28 @@ export function SavingsView() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        open={Boolean(goalToDelete)}
+        onClose={() => setGoalToDelete(null)}
+        title="¿Eliminar objetivo de ahorro?"
+        description={
+          goalToDelete
+            ? `Se eliminará el objetivo «${goalToDelete.nombre}». El saldo asignado volverá a quedar disponible como ahorro libre sin asignar.`
+            : ""
+        }
+        loading={deletingGoal}
+        onConfirm={async () => {
+          if (!goalToDelete) return;
+          setDeletingGoal(true);
+          try {
+            await deleteSavingsGoal(goalToDelete.id);
+            setGoalToDelete(null);
+          } finally {
+            setDeletingGoal(false);
+          }
+        }}
+      />
     </div>
   );
 }

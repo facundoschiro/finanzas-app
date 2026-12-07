@@ -23,8 +23,15 @@ import {
   Card,
   CardContent,
   CardHeader,
-  ExpenseClassificationPill,
+  ConfirmDeleteModal,
+  ExpenseClassificationBadge,
 } from "@/components/ui/primitives";
+import {
+  EditCardTaxModal,
+  EditInstallmentPlanModal,
+  EditRecurringTemplateModal,
+  EditTransactionModal,
+} from "@/components/modals/edit-modals";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
 import { useFinance, type QuadrantFilter } from "@/context/finance-context";
 import { downloadTextFile } from "@/lib/finance/browser-download";
@@ -43,6 +50,7 @@ import {
   getEffectiveTransactionPeriod,
 } from "@/lib/utils";
 import type {
+  CardStatementOverride,
   Installment,
   InstallmentPlan,
   RecurringTemplate,
@@ -55,17 +63,23 @@ function RecurringTemplateRow({
   currentFxRate,
   workspaceSavePct = 0,
   onConfirm,
+  onEdit,
   onDelete,
 }: {
   template: RecurringTemplate;
   currentFxRate: number;
   workspaceSavePct?: number;
   onConfirm: (monto: number, updateBase: boolean, autoSave: boolean) => void;
+  onEdit: () => void;
   onDelete: () => void;
 }) {
   const [amountInput, setAmountInput] = useState(String(template.monto));
   const [updateBase, setUpdateBase] = useState(true);
   const [autoSave, setAutoSave] = useState(false);
+
+  useEffect(() => {
+    setAmountInput(String(template.monto));
+  }, [template.monto]);
 
   const numeric = Number(amountInput);
   const valid = Number.isFinite(numeric) && numeric > 0;
@@ -163,7 +177,18 @@ function RecurringTemplateRow({
 
         <button
           type="button"
+          onClick={onEdit}
+          aria-label={`Editar ${template.descripcion}`}
+          className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+          title="Editar plantilla recurrente"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={onDelete}
+          aria-label={`Eliminar ${template.descripcion}`}
           className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
           title="Dejar de repetir para siempre (elimina la plantilla)"
         >
@@ -186,10 +211,6 @@ export function TransactionsView() {
     setTransactionsQuadrantFilter,
     transactionsCategoryFilter,
     setTransactionsCategoryFilter,
-    toggleTransactionFijo,
-    toggleTransactionNecesario,
-    toggleInstallmentPlanFijo,
-    toggleInstallmentPlanNecesario,
     deleteTransaction,
     deleteInstallmentPlan,
     clearTransactionsBulk,
@@ -215,6 +236,24 @@ export function TransactionsView() {
   const [clearingMonth, setClearingMonth] = useState(false);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  // Modales de edición y confirmación de borrado
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [editingPlan, setEditingPlan] = useState<InstallmentPlan | null>(null);
+  const [editingTemplate, setEditingTemplate] = useState<RecurringTemplate | null>(
+    null
+  );
+  const [editingCardTax, setEditingCardTax] = useState<{
+    override: CardStatementOverride;
+    cardName: string;
+  } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    title: string;
+    description: string;
+    confirmLabel?: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
 
   const activeFilterCount =
     (tipoFilter !== "ALL" ? 1 : 0) +
@@ -424,7 +463,15 @@ export function TransactionsView() {
                         : "UNASSIGNED",
                   })
                 }
-                onDelete={() => deleteRecurringTemplate(tpl.id)}
+                onEdit={() => setEditingTemplate(tpl)}
+                onDelete={() =>
+                  setPendingDelete({
+                    title: "¿Dejar de repetir este fijo?",
+                    description: `Se eliminará la plantilla «${tpl.descripcion}» (${formatMoney(tpl.monto, tpl.moneda)}). No volverá a aparecer en próximos meses y no borra los movimientos ya guardados.`,
+                    confirmLabel: "Dejar de repetir",
+                    onConfirm: () => deleteRecurringTemplate(tpl.id),
+                  })
+                }
               />
             ))}
           </CardContent>
@@ -763,13 +810,30 @@ export function TransactionsView() {
                           {formatMoney(tpl.monto, tpl.moneda)} · Día {tpl.dia_habitual}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => deleteRecurringTemplate(tpl.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
-                      >
-                        <Trash2 className="h-3 w-3" /> Dejar de repetir
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTemplate(tpl)}
+                          aria-label={`Editar plantilla ${tpl.descripcion}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#faf9f6] dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#d1d5db]"
+                        >
+                          <Pencil className="h-3 w-3" /> Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingDelete({
+                              title: "¿Dejar de repetir este fijo?",
+                              description: `Se eliminará la plantilla «${tpl.descripcion}» (${formatMoney(tpl.monto, tpl.moneda)}). No volverá a aparecer en próximos meses y no borra los movimientos ya guardados.`,
+                              confirmLabel: "Dejar de repetir",
+                              onConfirm: () => deleteRecurringTemplate(tpl.id),
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                        >
+                          <Trash2 className="h-3 w-3" /> Dejar de repetir
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -943,13 +1007,9 @@ export function TransactionsView() {
                                   ? `Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas}`
                                   : "Tarjeta 1 pago"}
                               </Badge>
-                              <ExpenseClassificationPill
+                              <ExpenseClassificationBadge
                                 esFijo={Boolean(plan.es_fijo)}
                                 esNecesario={plan.es_necesario}
-                                onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
-                                onToggleNecesario={() =>
-                                  toggleInstallmentPlanNecesario(plan.id)
-                                }
                               />
                             </div>
                           </div>
@@ -983,29 +1043,46 @@ export function TransactionsView() {
                                 ? `Cuota ${inst.numero_cuota}/${plan.cantidad_cuotas}`
                                 : "1 pago"}
                             </Badge>
-                            <ExpenseClassificationPill
+                            <ExpenseClassificationBadge
                               compact
                               esFijo={Boolean(plan.es_fijo)}
                               esNecesario={plan.es_necesario}
-                              onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
-                              onToggleNecesario={() =>
-                                toggleInstallmentPlanNecesario(plan.id)
-                              }
                             />
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => deleteInstallmentPlan(plan.id)}
-                            className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                            title="Eliminar compra/plan de tarjeta (todas sus cuotas)"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingPlan(plan)}
+                              aria-label={`Editar ${plan.descripcion}`}
+                              className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                              title="Editar compra en tarjeta"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({
+                                  title: "¿Eliminar compra en tarjeta?",
+                                  description:
+                                    plan.cantidad_cuotas > 1
+                                      ? `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) junto con sus ${plan.cantidad_cuotas} cuotas asociadas.`
+                                      : `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) del resumen de ${cardName}.`,
+                                  onConfirm: () => deleteInstallmentPlan(plan.id),
+                                })
+                              }
+                              aria-label={`Eliminar ${plan.descripcion}`}
+                              className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                              title="Eliminar compra/plan de tarjeta (todas sus cuotas)"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="hidden items-center gap-3 sm:flex">
-                        <div className="text-right">
+                      <div className="hidden items-center gap-2 sm:flex">
+                        <div className="mr-1 text-right">
                           <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
                             -{dual.primary}
                           </span>
@@ -1015,7 +1092,26 @@ export function TransactionsView() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => deleteInstallmentPlan(plan.id)}
+                          onClick={() => setEditingPlan(plan)}
+                          aria-label={`Editar ${plan.descripcion}`}
+                          className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                          title="Editar compra en tarjeta"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingDelete({
+                              title: "¿Eliminar compra en tarjeta?",
+                              description:
+                                plan.cantidad_cuotas > 1
+                                  ? `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) junto con sus ${plan.cantidad_cuotas} cuotas asociadas.`
+                                  : `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) del resumen de ${cardName}.`,
+                              onConfirm: () => deleteInstallmentPlan(plan.id),
+                            })
+                          }
+                          aria-label={`Eliminar ${plan.descripcion}`}
                           className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                           title="Eliminar compra/plan de tarjeta (todas sus cuotas)"
                         >
@@ -1059,29 +1155,52 @@ export function TransactionsView() {
                         </div>
 
                         <p className="mt-0.5 text-[11px] text-[#747b88] sm:text-xs dark:text-[#9ca3af]">
-                          <span className="font-mono-num">{row.sortDate}</span> · Resumen tarjeta {cardName}
+                          <span className="font-mono-num">
+                            {formatDateDisplay(row.sortDate)}
+                          </span>{" "}
+                          · Resumen tarjeta {cardName}
                         </p>
 
                         <div className="mt-1 flex items-center justify-between gap-2 sm:hidden">
                           <Badge variant="info">Fijo · Necesario</Badge>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              clearTransactionsBulk({
-                                transactionIds: [],
-                                overrideIds: [ov.id],
-                              })
-                            }
-                            className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                            title="Eliminar ajuste de impuestos del resumen"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCardTax({ override: ov, cardName })
+                              }
+                              aria-label={`Editar impuestos de ${cardName}`}
+                              className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                              title="Editar impuestos del resumen"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({
+                                  title: "¿Eliminar impuestos del resumen?",
+                                  description: `Se eliminarán los impuestos y cargos del resumen de ${cardName} (${formatMoney(ov.impuestos_resumen_ars, "ARS")}).`,
+                                  onConfirm: async () => {
+                                    await clearTransactionsBulk({
+                                      transactionIds: [],
+                                      overrideIds: [ov.id],
+                                    });
+                                  },
+                                })
+                              }
+                              aria-label={`Eliminar impuestos de ${cardName}`}
+                              className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                              title="Eliminar ajuste de impuestos del resumen"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="hidden items-center gap-3 sm:flex">
-                        <div className="text-right">
+                      <div className="hidden items-center gap-2 sm:flex">
+                        <div className="mr-1 text-right">
                           <span className="font-mono-num block text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
                             -{dual.primary}
                           </span>
@@ -1092,11 +1211,29 @@ export function TransactionsView() {
                         <button
                           type="button"
                           onClick={() =>
-                            clearTransactionsBulk({
-                              transactionIds: [],
-                              overrideIds: [ov.id],
+                            setEditingCardTax({ override: ov, cardName })
+                          }
+                          aria-label={`Editar impuestos de ${cardName}`}
+                          className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                          title="Editar impuestos del resumen"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingDelete({
+                              title: "¿Eliminar impuestos del resumen?",
+                              description: `Se eliminarán los impuestos y cargos del resumen de ${cardName} (${formatMoney(ov.impuestos_resumen_ars, "ARS")}).`,
+                              onConfirm: async () => {
+                                await clearTransactionsBulk({
+                                  transactionIds: [],
+                                  overrideIds: [ov.id],
+                                });
+                              },
                             })
                           }
+                          aria-label={`Eliminar impuestos de ${cardName}`}
                           className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                           title="Eliminar ajuste de impuestos del resumen"
                         >
@@ -1121,12 +1258,10 @@ export function TransactionsView() {
                 const renderTxBadges = (compactMobile: boolean) => (
                   <>
                     {tx.tipo === "EGRESO" ? (
-                      <ExpenseClassificationPill
+                      <ExpenseClassificationBadge
                         compact={compactMobile}
                         esFijo={tx.es_fijo}
                         esNecesario={tx.es_necesario}
-                        onToggleFijo={() => toggleTransactionFijo(tx.id)}
-                        onToggleNecesario={() => toggleTransactionNecesario(tx.id)}
                       />
                     ) : (
                       <Badge
@@ -1284,19 +1419,37 @@ export function TransactionsView() {
                         <div className="flex flex-wrap items-center gap-1.5">
                           {renderTxBadges(true)}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => deleteTransaction(tx.id)}
-                          className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                          title="Eliminar movimiento"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingTx(tx)}
+                            aria-label={`Editar ${tx.descripcion}`}
+                            className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                            title="Editar movimiento"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingDelete({
+                                title: "¿Eliminar movimiento?",
+                                description: `Se eliminará «${tx.descripcion}» (${formatMoney(tx.monto, tx.moneda)}). Esta acción no se puede deshacer.`,
+                                onConfirm: () => deleteTransaction(tx.id),
+                              })
+                            }
+                            aria-label={`Eliminar ${tx.descripcion}`}
+                            className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                            title="Eliminar movimiento"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="hidden items-center gap-3 sm:flex">
-                      <div className="text-right">
+                    <div className="hidden items-center gap-2 sm:flex">
+                      <div className="mr-1 text-right">
                         <span
                           className={`font-mono-num block text-sm font-bold ${
                             tx.tipo === "INGRESO"
@@ -1316,7 +1469,24 @@ export function TransactionsView() {
 
                       <button
                         type="button"
-                        onClick={() => deleteTransaction(tx.id)}
+                        onClick={() => setEditingTx(tx)}
+                        aria-label={`Editar ${tx.descripcion}`}
+                        className="rounded-lg p-1.5 text-[#747b88] hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                        title="Editar movimiento"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingDelete({
+                            title: "¿Eliminar movimiento?",
+                            description: `Se eliminará «${tx.descripcion}» (${formatMoney(tx.monto, tx.moneda)}). Esta acción no se puede deshacer.`,
+                            onConfirm: () => deleteTransaction(tx.id),
+                          })
+                        }
+                        aria-label={`Eliminar ${tx.descripcion}`}
                         className="rounded-lg p-1.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                         title="Eliminar movimiento"
                       >
@@ -1330,6 +1500,41 @@ export function TransactionsView() {
           )}
         </CardContent>
       </Card>
+
+      <EditTransactionModal
+        transaction={editingTx}
+        onClose={() => setEditingTx(null)}
+      />
+      <EditInstallmentPlanModal
+        plan={editingPlan}
+        onClose={() => setEditingPlan(null)}
+      />
+      <EditRecurringTemplateModal
+        template={editingTemplate}
+        onClose={() => setEditingTemplate(null)}
+      />
+      <EditCardTaxModal
+        target={editingCardTax}
+        onClose={() => setEditingCardTax(null)}
+      />
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title={pendingDelete?.title ?? "¿Eliminar?"}
+        description={pendingDelete?.description ?? ""}
+        confirmLabel={pendingDelete?.confirmLabel}
+        loading={deletingItem}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeletingItem(true);
+          try {
+            await pendingDelete.onConfirm();
+            setPendingDelete(null);
+          } finally {
+            setDeletingItem(false);
+          }
+        }}
+      />
     </div>
   );
 }

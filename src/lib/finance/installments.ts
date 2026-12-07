@@ -92,6 +92,30 @@ export function generateInstallments(
   return installments;
 }
 
+export function rebuildInstallmentsForPlanEdit(
+  plan: Pick<InstallmentPlan, "id" | "monto_total" | "cantidad_cuotas" | "fecha_compra">,
+  firstPeriod: string,
+  existingInstallments: Installment[]
+): Installment[] {
+  const paidByQuotaNumber = new Map<number, Installment>();
+  for (const inst of existingInstallments) {
+    if (inst.estado === "PAGADA") {
+      paidByQuotaNumber.set(inst.numero_cuota, inst);
+    }
+  }
+
+  return generateInstallments(plan, firstPeriod).map((inst) => {
+    const prevPaid = paidByQuotaNumber.get(inst.numero_cuota);
+    if (!prevPaid) return inst;
+    return {
+      ...inst,
+      estado: "PAGADA" as const,
+      fx_rate_snapshot: prevPaid.fx_rate_snapshot,
+      paid_at: prevPaid.paid_at,
+    };
+  });
+}
+
 export function getFutureCardCommitments(params: {
   plans: InstallmentPlan[];
   installments: Installment[];

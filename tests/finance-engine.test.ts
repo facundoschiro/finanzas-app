@@ -24,6 +24,7 @@ import {
   generateInstallments,
   getFutureCardCommitments,
   getFutureInstallmentReleases,
+  rebuildInstallmentsForPlanEdit,
   suggestFirstStatementPeriod,
 } from "../src/lib/finance/installments";
 import { calculateFutureCommitmentsWithFixed } from "../src/lib/finance/fixed-commitments";
@@ -3012,4 +3013,216 @@ test("Opción B: proyección Cuotas + Fijos mezcla recurrentes y fijos por categ
   assert.equal(result.months[2].fijosAdicionalesArs, 1137500);
   assert.equal(result.months[2].totalComprometidoArs, 1137500);
   assert.equal(result.months[2].libreEstimadoArs, 862500);
+});
+
+test("Edición de plan de cuotas recalcula importes/períodos y preserva cuotas ya pagadas", () => {
+  const existing = [
+    {
+      id: "inst-1",
+      plan_id: "plan-edit",
+      numero_cuota: 1,
+      monto_cuota: 100000,
+      periodo_resumen: "2026-12",
+      estado: "PAGADA" as const,
+      fx_rate_snapshot: 1650,
+      paid_at: "2026-12-08T12:00:00Z",
+    },
+    {
+      id: "inst-2",
+      plan_id: "plan-edit",
+      numero_cuota: 2,
+      monto_cuota: 100000,
+      periodo_resumen: "2027-01",
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+    {
+      id: "inst-3",
+      plan_id: "plan-edit",
+      numero_cuota: 3,
+      monto_cuota: 100000,
+      periodo_resumen: "2027-02",
+      estado: "PENDIENTE" as const,
+      fx_rate_snapshot: null,
+      paid_at: null,
+    },
+  ];
+
+  // Caso 1: corregir monto total de $300.000 a $360.000 (3 cuotas) preserva cuota #1 PAGADA
+  const rebuiltAmount = rebuildInstallmentsForPlanEdit(
+    {
+      id: "plan-edit",
+      monto_total: 360000,
+      cantidad_cuotas: 3,
+      fecha_compra: "2026-11-15",
+    },
+    "2026-12",
+    existing
+  );
+  assert.equal(rebuiltAmount.length, 3);
+  assert.equal(rebuiltAmount[0].monto_cuota, 120000);
+  assert.equal(rebuiltAmount[0].estado, "PAGADA");
+  assert.equal(rebuiltAmount[0].fx_rate_snapshot, 1650);
+  assert.equal(rebuiltAmount[0].paid_at, "2026-12-08T12:00:00Z");
+  assert.equal(rebuiltAmount[1].monto_cuota, 120000);
+  assert.equal(rebuiltAmount[1].estado, "PENDIENTE");
+  assert.equal(rebuiltAmount[2].periodo_resumen, "2027-02");
+
+  // Caso 2: cambiar cuotas (3 -> 6) y primer resumen (2026-12 -> 2027-01) con centavos exactos
+  const rebuiltSchedule = rebuildInstallmentsForPlanEdit(
+    {
+      id: "plan-edit",
+      monto_total: 1000,
+      cantidad_cuotas: 6,
+      fecha_compra: "2026-12-01",
+    },
+    "2027-01",
+    []
+  );
+  assert.equal(rebuiltSchedule.length, 6);
+  assert.equal(rebuiltSchedule[0].periodo_resumen, "2027-01");
+  assert.equal(rebuiltSchedule[5].periodo_resumen, "2027-06");
+  const sum = rebuiltSchedule.reduce((acc, i) => acc + i.monto_cuota, 0);
+  assert.equal(Number(sum.toFixed(2)), 1000);
+});
+
+test("Ingreso base en + Fijos toma solo Sueldo y Honorarios e ignora transferencias puntuales o regalos", () => {
+  const wsId = "ws-salary-base";
+  const categories = [
+    {
+      id: "cat-sueldo-uuid",
+      workspace_id: null,
+      nombre: "Sueldo y Honorarios",
+      color: "#22c55e",
+      icono: "wallet",
+      es_fijo_default: true,
+      es_necesario_default: true,
+    },
+    {
+      id: "cat-otros-uuid",
+      workspace_id: null,
+      nombre: "Regalos",
+      color: "#f59e0b",
+      icono: "gift",
+      es_fijo_default: false,
+      es_necesario_default: false,
+    },
+  ];
+
+  const baseTx = {
+    workspace_id: wsId,
+    created_by_user_id: "u1",
+    paid_by_user_id: "u1",
+    tipo: "INGRESO" as const,
+    moneda: "ARS" as const,
+    fx_rate_snapshot: 1600,
+    es_fijo: true,
+    es_necesario: true,
+    metodo_pago: "TRANSFERENCIA" as const,
+    fecha: "2026-12-01",
+    periodo_presupuestario: "2026-12",
+    estado: "CONFIRMADO" as const,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+    linked_transaction_id: null,
+  };
+
+  const futureCommitments = getFutureCardCommitments({
+    plans: [],
+    installments: [],
+    cards: [],
+    workspaceId: wsId,
+    startPeriod: "2026-12",
+    monthsCount: 12,
+    currentFxRate: 1600,
+  });
+
+  // Caso 1: Sueldo clasificado en "Sueldo y Honorarios" ($2.000.000) + transferencia cena ($120.000) + regalo ($80.000)
+  const resSalaryOnly = calculateFutureCommitmentsWithFixed({
+    workspaceId: wsId,
+    startPeriod: "2026-12",
+    currentFxRate: 1600,
+    futureCommitments,
+    recurringTemplates: [],
+    transactions: [
+      { ...baseTx, id: "t-sueldo", descripcion: "Sueldo", monto: 2000000, category_id: "cat-sueldo-uuid" },
+      { ...baseTx, id: "t-cena", descripcion: "Transferencia cena amigos", monto: 120000, category_id: null },
+      { ...baseTx, id: "t-regalo", descripcion: "Regalo cumpleaños", monto: 80000, category_id: "cat-otros-uuid" },
+    ],
+    plans: [],
+    installments: [],
+    categories,
+  });
+
+  assert.equal(resSalaryOnly.incomeSourceKind, "SALARY_CATEGORY");
+  assert.equal(resSalaryOnly.estimatedMonthlyIncomeArs, 2000000);
+  assert.equal(resSalaryOnly.months[0].libreEstimadoArs, 2000000);
+
+  // Caso 2: Sin categoría en ningún ingreso -> fallback por palabra clave ("Sueldo") excluye transferencias puntuales
+  const resKeywordFallback = calculateFutureCommitmentsWithFixed({
+    workspaceId: wsId,
+    startPeriod: "2026-12",
+    currentFxRate: 1600,
+    futureCommitments,
+    recurringTemplates: [],
+    transactions: [
+      { ...baseTx, id: "t-kw", descripcion: "Sueldo mensual", monto: 1800000, category_id: null },
+      { ...baseTx, id: "t-cena2", descripcion: "Transferencia cena", monto: 90000, category_id: null },
+    ],
+    plans: [],
+    installments: [],
+    categories,
+  });
+
+  assert.equal(resKeywordFallback.incomeSourceKind, "SALARY_KEYWORD");
+  assert.equal(resKeywordFallback.estimatedMonthlyIncomeArs, 1800000);
+
+  // Caso 3: Conciliador PDF/Excel no auto-asigna "Sueldo y Honorarios" a transferencias de amigos, sí a "Acreditación sueldo"
+  const reconciled = reconcileParsedPdfEntries({
+    parsed: {
+      accountHolder: null,
+      statementPeriod: "2026-12",
+      closingDate: null,
+      dueDate: null,
+      nextClosingDate: null,
+      nextDueDate: null,
+      declaredTotalArs: null,
+      declaredTotalUsd: null,
+      format: "SANTANDER_VISA_EXCEL" as const,
+      formatLabel: "Mercado Pago",
+      entries: [
+        {
+          fecha: "2026-12-02",
+          descripcion: "Transferencia recibida Juan",
+          monto: 45000,
+          moneda: "ARS",
+          tipo: "INGRESO",
+          metodo_pago: "MERCADO_PAGO",
+          entryKind: "MOVEMENT",
+        },
+        {
+          fecha: "2026-12-01",
+          descripcion: "Acreditación sueldo empresa",
+          monto: 2000000,
+          moneda: "ARS",
+          tipo: "INGRESO",
+          metodo_pago: "TRANSFERENCIA",
+          entryKind: "MOVEMENT",
+        },
+      ],
+    },
+    workspaceId: wsId,
+    targetPeriod: "2026-12",
+    existingTransactions: [],
+    categories,
+    rules: [],
+    currentFxRate: 1600,
+  });
+
+  const friendTransfer = reconciled.find((l) => l.descripcion.includes("Juan"));
+  const salaryDeposit = reconciled.find((l) => l.descripcion.includes("sueldo"));
+  assert.equal(friendTransfer?.category_id, null);
+  assert.equal(salaryDeposit?.category_id, "cat-sueldo-uuid");
 });

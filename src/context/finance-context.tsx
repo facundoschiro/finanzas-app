@@ -25,6 +25,8 @@ import {
   reloadCloudDataAction,
   removeWorkspaceMemberAction,
   settleReimbursementsAction,
+  updateInstallmentPlanAction,
+  updateTransactionAction,
 } from "@/actions/finance-actions";
 import { buildCleanStateSnapshot, type FinanceStateSnapshot } from "@/lib/demo-data";
 import {
@@ -46,6 +48,7 @@ import {
   generateInstallments,
   getFutureCardCommitments,
   getFutureInstallmentReleases,
+  rebuildInstallmentsForPlanEdit,
   suggestFirstStatementPeriod,
 } from "@/lib/finance/installments";
 import { calculateFutureCommitmentsWithFixed } from "@/lib/finance/fixed-commitments";
@@ -208,6 +211,37 @@ export interface AddInstallmentPlanInput {
   modo_reintegro?: ReimbursementMode;
 }
 
+export interface UpdateTransactionInput {
+  tipo: TransactionType;
+  descripcion: string;
+  monto: number;
+  moneda: Currency;
+  fx_rate_snapshot?: number;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  metodo_pago: PaymentMethod;
+  fecha: string;
+  periodo_presupuestario?: string | null;
+  origen_fondos?: FundOrigin | null;
+  modo_reintegro?: ReimbursementMode;
+}
+
+export interface UpdateInstallmentPlanInput {
+  card_id: string;
+  descripcion: string;
+  monto_total: number;
+  moneda: Currency;
+  cantidad_cuotas: number;
+  fecha_compra: string;
+  first_period: string;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  origen_fondos?: FundOrigin | null;
+  modo_reintegro?: ReimbursementMode;
+}
+
 interface FinanceContextValue {
   state: FinanceStateSnapshot;
   activeWorkspace: Workspace;
@@ -277,12 +311,20 @@ interface FinanceContextValue {
   clearAlertMessage: () => void;
   // Mutaciones
   addTransaction: (input: AddTransactionInput) => Promise<Transaction | null>;
+  updateTransaction: (
+    txId: string,
+    input: UpdateTransactionInput
+  ) => Promise<{ ok: boolean; error?: string }>;
   toggleTransactionFijo: (txId: string) => Promise<void>;
   toggleTransactionNecesario: (txId: string) => Promise<void>;
   toggleInstallmentPlanFijo: (planId: string) => Promise<void>;
   toggleInstallmentPlanNecesario: (planId: string) => Promise<void>;
   updateTransactionCategory: (txId: string, categoryId: string | null) => Promise<void>;
   updateInstallmentPlanCategory: (planId: string, categoryId: string | null) => Promise<void>;
+  updateInstallmentPlan: (
+    planId: string,
+    input: UpdateInstallmentPlanInput
+  ) => Promise<{ ok: boolean; error?: string }>;
   deleteTransaction: (txId: string) => Promise<void>;
   clearTransactionsBulk: (params: {
     transactionIds: string[];
@@ -1671,6 +1713,191 @@ export function FinanceProvider({
       }
     },
     [state.mode]
+  );
+
+  const updateTransaction = useCallback(
+    async (
+      txId: string,
+      input: UpdateTransactionInput
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const existing = state.transactions.find((t) => t.id === txId);
+      if (!existing) {
+        return { ok: false, error: "Movimiento no encontrado." };
+      }
+
+      if (state.mode === "supabase") {
+        const res = await updateTransactionAction({
+          id: txId,
+          workspace_id: existing.workspace_id,
+          ...input,
+        });
+        if (!res.ok) {
+          return { ok: false, error: "error" in res ? res.error : "Error al actualizar." };
+        }
+        setState((prev) => ({
+          ...prev,
+          transactions: prev.transactions.map((t) =>
+            t.id === txId ? res.transaction : t
+          ),
+        }));
+        return { ok: true };
+      }
+
+      const ws =
+        state.workspaces.find((w) => w.id === existing.workspace_id) ??
+        activeWorkspace;
+      const fxRate =
+        typeof input.fx_rate_snapshot === "number" && input.fx_rate_snapshot > 0
+          ? input.fx_rate_snapshot
+          : getLatestExchangeRate(
+              state.exchangeRates,
+              ws.tipo_dolar_referencia,
+              input.fecha
+            );
+      const isShared = ws.tipo === "SHARED";
+      const origen =
+        isShared && input.tipo === "EGRESO"
+          ? (input.origen_fondos ?? "BOLSILLO_PERSONAL")
+          : isShared
+            ? (input.origen_fondos ?? "POZO_COMUN")
+            : null;
+      const modo =
+        isShared && input.tipo === "EGRESO" && origen === "BOLSILLO_PERSONAL"
+          ? (input.modo_reintegro ?? "DESDE_POZO")
+          : "NO_APLICA";
+      const estadoReintegro =
+        isShared && input.tipo === "EGRESO" && origen === "BOLSILLO_PERSONAL"
+          ? existing.estado_reintegro === "REINTEGRADO"
+            ? "REINTEGRADO"
+            : "PENDIENTE"
+          : "NO_APLICA";
+
+      const updated: Transaction = {
+        ...existing,
+        tipo: input.tipo,
+        descripcion: input.descripcion.trim(),
+        monto: input.monto,
+        moneda: input.moneda,
+        fx_rate_snapshot: fxRate,
+        es_fijo: input.tipo === "EGRESO" ? Boolean(input.es_fijo) : true,
+        es_necesario: input.tipo === "EGRESO" ? Boolean(input.es_necesario) : true,
+        category_id: input.category_id,
+        metodo_pago: input.metodo_pago,
+        fecha: input.fecha,
+        periodo_presupuestario:
+          input.periodo_presupuestario || input.fecha.slice(0, 7),
+        origen_fondos: origen,
+        modo_reintegro: modo,
+        estado_reintegro: estadoReintegro,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        transactions: prev.transactions.map((t) => (t.id === txId ? updated : t)),
+      }));
+      return { ok: true };
+    },
+    [state.transactions, state.workspaces, state.exchangeRates, state.mode, activeWorkspace]
+  );
+
+  const updateInstallmentPlan = useCallback(
+    async (
+      planId: string,
+      input: UpdateInstallmentPlanInput
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const existing = state.installmentPlans.find((p) => p.id === planId);
+      if (!existing) {
+        return { ok: false, error: "Compra en tarjeta no encontrada." };
+      }
+
+      if (state.mode === "supabase") {
+        const res = await updateInstallmentPlanAction({
+          id: planId,
+          workspace_id: existing.workspace_id,
+          ...input,
+        });
+        if (!res.ok) {
+          return { ok: false, error: "error" in res ? res.error : "Error al actualizar." };
+        }
+        setState((prev) => ({
+          ...prev,
+          installmentPlans: prev.installmentPlans.map((p) =>
+            p.id === planId ? res.plan : p
+          ),
+          installments: [
+            ...prev.installments.filter((i) => i.plan_id !== planId),
+            ...res.installments,
+          ],
+        }));
+        return { ok: true };
+      }
+
+      const ws =
+        state.workspaces.find((w) => w.id === existing.workspace_id) ??
+        activeWorkspace;
+      const isShared = ws.tipo === "SHARED";
+      const origen = isShared ? (input.origen_fondos ?? "BOLSILLO_PERSONAL") : null;
+      const modo =
+        isShared && origen === "BOLSILLO_PERSONAL"
+          ? (input.modo_reintegro ?? "DESDE_POZO")
+          : "NO_APLICA";
+      const estadoReintegro =
+        isShared && origen === "BOLSILLO_PERSONAL"
+          ? existing.estado_reintegro === "REINTEGRADO"
+            ? "REINTEGRADO"
+            : "PENDIENTE"
+          : "NO_APLICA";
+
+      const cuotas = Math.max(1, Math.min(36, Math.floor(input.cantidad_cuotas || 1)));
+      const updatedPlan: InstallmentPlan = {
+        ...existing,
+        card_id: input.card_id,
+        descripcion: input.descripcion.trim(),
+        monto_total: input.monto_total,
+        moneda: input.moneda,
+        cantidad_cuotas: cuotas,
+        fecha_compra: input.fecha_compra,
+        es_fijo: Boolean(input.es_fijo),
+        es_necesario: Boolean(input.es_necesario),
+        category_id: input.category_id,
+        origen_fondos: origen,
+        modo_reintegro: modo,
+        estado_reintegro: estadoReintegro,
+      };
+
+      const prevInsts = state.installments
+        .filter((i) => i.plan_id === planId)
+        .sort((a, b) => a.numero_cuota - b.numero_cuota);
+      const prevFirstPeriod = prevInsts[0]?.periodo_resumen ?? input.first_period;
+      const needsRebuild =
+        Math.abs(existing.monto_total - input.monto_total) > 0.009 ||
+        existing.cantidad_cuotas !== cuotas ||
+        prevFirstPeriod !== input.first_period ||
+        prevInsts.length !== cuotas;
+
+      const nextInsts = needsRebuild
+        ? rebuildInstallmentsForPlanEdit(updatedPlan, input.first_period, prevInsts)
+        : prevInsts;
+
+      setState((prev) => ({
+        ...prev,
+        installmentPlans: prev.installmentPlans.map((p) =>
+          p.id === planId ? updatedPlan : p
+        ),
+        installments: [
+          ...prev.installments.filter((i) => i.plan_id !== planId),
+          ...nextInsts,
+        ],
+      }));
+      return { ok: true };
+    },
+    [
+      state.installmentPlans,
+      state.installments,
+      state.workspaces,
+      state.mode,
+      activeWorkspace,
+    ]
   );
 
   const deleteTransaction = useCallback(
@@ -3276,12 +3503,14 @@ export function FinanceProvider({
     lastAlertMessage,
     clearAlertMessage,
     addTransaction,
+    updateTransaction,
     toggleTransactionFijo,
     toggleTransactionNecesario,
     toggleInstallmentPlanFijo,
     toggleInstallmentPlanNecesario,
     updateTransactionCategory,
     updateInstallmentPlanCategory,
+    updateInstallmentPlan,
     deleteTransaction,
     clearTransactionsBulk,
     confirmPendingTransaction,

@@ -17,7 +17,11 @@ import {
   normalizeCategoryNameKey,
   parseAndValidateLocalBackup,
 } from "@/lib/finance/cloud-migration";
-import { generateInstallments, suggestFirstStatementPeriod } from "@/lib/finance/installments";
+import {
+  generateInstallments,
+  rebuildInstallmentsForPlanEdit,
+  suggestFirstStatementPeriod,
+} from "@/lib/finance/installments";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loadInitialFinanceData } from "@/lib/supabase/data-loader";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -1569,5 +1573,285 @@ export async function importLocalBackupAction(input: {
       categories: createdCatsCount,
       keywordRules: rulesToInsert.length,
     },
+  };
+}
+
+const EDIT_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function updateTransactionAction(input: {
+  id: string;
+  workspace_id: string;
+  tipo: TransactionType;
+  descripcion: string;
+  monto: number;
+  moneda: Currency;
+  fx_rate_snapshot?: number;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  metodo_pago: PaymentMethod;
+  fecha: string;
+  periodo_presupuestario?: string | null;
+  origen_fondos?: FundOrigin | null;
+  modo_reintegro?: ReimbursementMode;
+}) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) {
+    return { ok: false as const, mode: "demo" as const };
+  }
+
+  const cleanDesc = input.descripcion.trim();
+  const numericMonto = Number(input.monto);
+  if (!cleanDesc || !Number.isFinite(numericMonto) || numericMonto <= 0) {
+    return { ok: false as const, error: "Datos inválidos para actualizar el movimiento." };
+  }
+
+  const [{ data: ws }, { data: currentTx }, rates] = await Promise.all([
+    supabase
+      .from("workspaces")
+      .select("tipo, tipo_dolar_referencia")
+      .eq("id", input.workspace_id)
+      .single(),
+    supabase
+      .from("transactions")
+      .select("id, estado_reintegro")
+      .eq("id", input.id)
+      .single(),
+    loadOrFetchExchangeRates(supabase, 30),
+  ]);
+
+  const workspace = ws as Pick<Workspace, "tipo" | "tipo_dolar_referencia"> | null;
+  const fxRate =
+    typeof input.fx_rate_snapshot === "number" &&
+    Number.isFinite(input.fx_rate_snapshot) &&
+    input.fx_rate_snapshot > 0
+      ? input.fx_rate_snapshot
+      : getLatestExchangeRate(
+          rates,
+          workspace?.tipo_dolar_referencia ?? "MEP",
+          input.fecha
+        );
+
+  const sanitizedCategoryId =
+    input.category_id && EDIT_UUID_REGEX.test(input.category_id)
+      ? input.category_id
+      : null;
+
+  const isShared = workspace?.tipo === "SHARED";
+  const origen =
+    isShared && input.tipo === "EGRESO"
+      ? (input.origen_fondos ?? "BOLSILLO_PERSONAL")
+      : isShared
+        ? (input.origen_fondos ?? "POZO_COMUN")
+        : null;
+  const modo =
+    isShared && input.tipo === "EGRESO" && origen === "BOLSILLO_PERSONAL"
+      ? (input.modo_reintegro ?? "DESDE_POZO")
+      : "NO_APLICA";
+  const prevEstadoReintegro = (currentTx as { estado_reintegro?: string } | null)
+    ?.estado_reintegro;
+  const estadoReintegro =
+    isShared && input.tipo === "EGRESO" && origen === "BOLSILLO_PERSONAL"
+      ? prevEstadoReintegro === "REINTEGRADO"
+        ? "REINTEGRADO"
+        : "PENDIENTE"
+      : "NO_APLICA";
+
+  const { data: updated, error } = await supabase
+    .from("transactions")
+    .update({
+      tipo: input.tipo,
+      descripcion: cleanDesc,
+      monto: numericMonto,
+      moneda: input.moneda,
+      fx_rate_snapshot: fxRate,
+      es_fijo: input.tipo === "EGRESO" ? Boolean(input.es_fijo) : true,
+      es_necesario: input.tipo === "EGRESO" ? Boolean(input.es_necesario) : true,
+      category_id: sanitizedCategoryId,
+      metodo_pago: input.metodo_pago,
+      fecha: input.fecha,
+      periodo_presupuestario:
+        input.periodo_presupuestario || input.fecha.slice(0, 7),
+      origen_fondos: origen,
+      modo_reintegro: modo,
+      estado_reintegro: estadoReintegro,
+    })
+    .eq("id", input.id)
+    .select("*")
+    .single();
+
+  if (error || !updated) {
+    return {
+      ok: false as const,
+      error: error?.message ?? "No se pudo actualizar el movimiento.",
+    };
+  }
+
+  revalidatePath("/");
+  return { ok: true as const, transaction: updated as Transaction };
+}
+
+export async function updateInstallmentPlanAction(input: {
+  id: string;
+  workspace_id: string;
+  card_id: string;
+  descripcion: string;
+  monto_total: number;
+  moneda: Currency;
+  cantidad_cuotas: number;
+  fecha_compra: string;
+  first_period: string;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  origen_fondos?: FundOrigin | null;
+  modo_reintegro?: ReimbursementMode;
+}) {
+  const { supabase, user } = await getAuthenticatedSupabase();
+  if (!supabase || !user) {
+    return { ok: false as const, mode: "demo" as const };
+  }
+
+  const cleanDesc = input.descripcion.trim();
+  const numericTotal = Number(input.monto_total);
+  const cuotas = Math.max(1, Math.min(36, Math.floor(Number(input.cantidad_cuotas) || 1)));
+  if (
+    !cleanDesc ||
+    !Number.isFinite(numericTotal) ||
+    numericTotal <= 0 ||
+    !/^\d{4}-\d{2}$/.test(input.first_period)
+  ) {
+    return { ok: false as const, error: "Datos inválidos para actualizar la compra." };
+  }
+
+  const [{ data: ws }, { data: prevPlan }, { data: existingInsts }] =
+    await Promise.all([
+      supabase
+        .from("workspaces")
+        .select("tipo")
+        .eq("id", input.workspace_id)
+        .single(),
+      supabase
+        .from("installment_plans")
+        .select("*")
+        .eq("id", input.id)
+        .single(),
+      supabase
+        .from("installments")
+        .select("*")
+        .eq("plan_id", input.id)
+        .order("numero_cuota", { ascending: true }),
+    ]);
+
+  if (!prevPlan) {
+    return { ok: false as const, error: "No se encontró el plan de cuotas." };
+  }
+
+  const prevInstallments = (existingInsts ?? []) as Installment[];
+  const prevFirstPeriod = prevInstallments[0]?.periodo_resumen ?? input.first_period;
+
+  const isShared = (ws as { tipo?: string } | null)?.tipo === "SHARED";
+  const origen = isShared ? (input.origen_fondos ?? "BOLSILLO_PERSONAL") : null;
+  const modo =
+    isShared && origen === "BOLSILLO_PERSONAL"
+      ? (input.modo_reintegro ?? "DESDE_POZO")
+      : "NO_APLICA";
+  const prevEstadoReintegro = (prevPlan as InstallmentPlan).estado_reintegro;
+  const estadoReintegro =
+    isShared && origen === "BOLSILLO_PERSONAL"
+      ? prevEstadoReintegro === "REINTEGRADO"
+        ? "REINTEGRADO"
+        : "PENDIENTE"
+      : "NO_APLICA";
+
+  const sanitizedCategoryId =
+    input.category_id && EDIT_UUID_REGEX.test(input.category_id)
+      ? input.category_id
+      : null;
+
+  const { data: updatedPlan, error: planError } = await supabase
+    .from("installment_plans")
+    .update({
+      card_id: input.card_id,
+      descripcion: cleanDesc,
+      monto_total: numericTotal,
+      moneda: input.moneda,
+      cantidad_cuotas: cuotas,
+      fecha_compra: input.fecha_compra,
+      es_fijo: Boolean(input.es_fijo),
+      es_necesario: Boolean(input.es_necesario),
+      category_id: sanitizedCategoryId,
+      origen_fondos: origen,
+      modo_reintegro: modo,
+      estado_reintegro: estadoReintegro,
+    })
+    .eq("id", input.id)
+    .select("*")
+    .single();
+
+  if (planError || !updatedPlan) {
+    return {
+      ok: false as const,
+      error: planError?.message ?? "No se pudo actualizar la compra.",
+    };
+  }
+
+  const needsRebuild =
+    Math.abs(Number((prevPlan as InstallmentPlan).monto_total) - numericTotal) > 0.009 ||
+    Number((prevPlan as InstallmentPlan).cantidad_cuotas) !== cuotas ||
+    prevFirstPeriod !== input.first_period ||
+    prevInstallments.length !== cuotas;
+
+  let finalInstallments = prevInstallments;
+
+  if (needsRebuild) {
+    const rebuilt = rebuildInstallmentsForPlanEdit(
+      {
+        id: input.id,
+        monto_total: numericTotal,
+        cantidad_cuotas: cuotas,
+        fecha_compra: input.fecha_compra,
+      },
+      input.first_period,
+      prevInstallments
+    );
+
+    const { error: delError } = await supabase
+      .from("installments")
+      .delete()
+      .eq("plan_id", input.id);
+
+    if (delError) {
+      return { ok: false as const, error: delError.message };
+    }
+
+    const { data: inserted, error: insError } = await supabase
+      .from("installments")
+      .insert(
+        rebuilt.map((inst) => ({
+          plan_id: input.id,
+          numero_cuota: inst.numero_cuota,
+          monto_cuota: inst.monto_cuota,
+          periodo_resumen: inst.periodo_resumen,
+          estado: inst.estado,
+          fx_rate_snapshot: inst.fx_rate_snapshot,
+          paid_at: inst.paid_at,
+        }))
+      )
+      .select("*");
+
+    if (insError) {
+      return { ok: false as const, error: insError.message };
+    }
+
+    finalInstallments = (inserted ?? []) as Installment[];
+  }
+
+  revalidatePath("/");
+  return {
+    ok: true as const,
+    plan: updatedPlan as InstallmentPlan,
+    installments: finalInstallments,
   };
 }

@@ -9,14 +9,16 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
+import { EditInstallmentPlanModal } from "@/components/modals/edit-modals";
 import { ReconcileLaunchButton } from "@/components/modals/statement-reconciler-modal";
 import {
   Badge,
   Card,
   CardContent,
   CardHeader,
+  ConfirmDeleteModal,
   DateInput,
-  ExpenseClassificationPill,
+  ExpenseClassificationBadge,
 } from "@/components/ui/primitives";
 import { useFinance } from "@/context/finance-context";
 import {
@@ -30,7 +32,7 @@ import {
   formatPeriodLong,
   getTodayIso,
 } from "@/lib/utils";
-import type { Currency } from "@/types/finance";
+import type { Currency, InstallmentPlan } from "@/types/finance";
 
 const inputClass =
   "w-full rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs text-[#111318] focus:border-[#111318] focus:outline-none dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6] dark:focus:border-emerald-400";
@@ -49,9 +51,15 @@ export function CardsView() {
     openQuickTxModal,
     markStatementPaid,
     deleteInstallmentPlan,
-    toggleInstallmentPlanFijo,
-    toggleInstallmentPlanNecesario,
   } = useFinance();
+
+  const [editingPlan, setEditingPlan] = useState<InstallmentPlan | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    title: string;
+    description: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
 
   const wsCards = useMemo(
     () => state.creditCards.filter((c) => c.workspace_id === activeWorkspace.id),
@@ -419,7 +427,13 @@ export function CardsView() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteCreditCard(c.id)}
+                          onClick={() =>
+                            setPendingDelete({
+                              title: "¿Eliminar tarjeta?",
+                              description: `Se eliminará la tarjeta «${c.nombre}» junto con sus compras y cuotas asociadas. Esta acción no se puede deshacer.`,
+                              onConfirm: () => deleteCreditCard(c.id),
+                            })
+                          }
                           aria-label={`Eliminar ${c.nombre}`}
                           className="rounded-lg p-1.5 text-slate-300 hover:bg-rose-500/20 hover:text-rose-300"
                           title="Eliminar tarjeta"
@@ -595,14 +609,10 @@ export function CardsView() {
                               ({inst.numero_cuota}/{plan.cantidad_cuotas})
                             </span>
                             <div className="hidden sm:inline-flex">
-                              <ExpenseClassificationPill
+                              <ExpenseClassificationBadge
                                 compact
                                 esFijo={Boolean(plan.es_fijo)}
                                 esNecesario={plan.es_necesario}
-                                onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
-                                onToggleNecesario={() =>
-                                  toggleInstallmentPlanNecesario(plan.id)
-                                }
                               />
                             </div>
                           </div>
@@ -613,17 +623,13 @@ export function CardsView() {
 
                         <div className="flex items-center justify-between gap-2 sm:justify-end">
                           <div className="sm:hidden">
-                            <ExpenseClassificationPill
+                            <ExpenseClassificationBadge
                               compact
                               esFijo={Boolean(plan.es_fijo)}
                               esNecesario={plan.es_necesario}
-                              onToggleFijo={() => toggleInstallmentPlanFijo(plan.id)}
-                              onToggleNecesario={() =>
-                                toggleInstallmentPlanNecesario(plan.id)
-                              }
                             />
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <span className="font-mono-num hidden font-bold text-[#111318] sm:inline dark:text-[#f3f4f6]">
                               {formatMoney(inst.monto_cuota, plan.moneda)}
                             </span>
@@ -634,7 +640,26 @@ export function CardsView() {
                             </Badge>
                             <button
                               type="button"
-                              onClick={() => deleteInstallmentPlan(plan.id)}
+                              onClick={() => setEditingPlan(plan)}
+                              aria-label={`Editar ${plan.descripcion}`}
+                              className="rounded-lg p-1 text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+                              title="Editar compra en tarjeta"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingDelete({
+                                  title: "¿Eliminar compra en tarjeta?",
+                                  description:
+                                    plan.cantidad_cuotas > 1
+                                      ? `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) junto con sus ${plan.cantidad_cuotas} cuotas asociadas.`
+                                      : `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) del resumen de ${card.nombre}.`,
+                                  onConfirm: () => deleteInstallmentPlan(plan.id),
+                                })
+                              }
+                              aria-label={`Eliminar ${plan.descripcion}`}
                               className="rounded-lg p-1 text-[#747b88] transition hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                               title="Eliminar compra/plan de tarjeta"
                             >
@@ -910,6 +935,28 @@ export function CardsView() {
           )}
         </CardContent>
       </Card>
+
+      <EditInstallmentPlanModal
+        plan={editingPlan}
+        onClose={() => setEditingPlan(null)}
+      />
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title={pendingDelete?.title ?? "¿Eliminar?"}
+        description={pendingDelete?.description ?? ""}
+        loading={deletingItem}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeletingItem(true);
+          try {
+            await pendingDelete.onConfirm();
+            setPendingDelete(null);
+          } finally {
+            setDeletingItem(false);
+          }
+        }}
+      />
     </div>
   );
 }

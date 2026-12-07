@@ -318,6 +318,12 @@ export interface FutureCommitmentWithFixedPoint {
   libreEstimadoUsd: number | null;
 }
 
+export type BaseIncomeSourceKind =
+  | "SALARY_CATEGORY"
+  | "SALARY_KEYWORD"
+  | "ALL_INCOME"
+  | "NONE";
+
 export interface FutureCommitmentsWithFixedSummary {
   totalMensualFijosArs: number;
   totalMensualFijosUsd: number;
@@ -325,6 +331,7 @@ export interface FutureCommitmentsWithFixedSummary {
   estimatedMonthlyIncomeArs: number;
   estimatedMonthlyIncomeUsd: number;
   incomeSourcePeriod: string | null;
+  incomeSourceKind: BaseIncomeSourceKind;
   months: FutureCommitmentWithFixedPoint[];
 }
 

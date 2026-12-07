@@ -44,6 +44,7 @@ function CommitmentsTooltip({
   isDark,
   currency,
   includeFixed,
+  incomeLabel = "Ingreso base",
 }: {
   active?: boolean;
   payload?: readonly CommitmentsTooltipEntry[];
@@ -51,6 +52,7 @@ function CommitmentsTooltip({
   isDark: boolean;
   currency: Currency;
   includeFixed: boolean;
+  incomeLabel?: string;
 }) {
   if (!active || !payload || payload.length === 0) return null;
 
@@ -114,7 +116,7 @@ function CommitmentsTooltip({
           {income > 0 && libre !== null && (
             <div className="mt-1 space-y-1 border-t border-[#e2dfd6] pt-1.5 dark:border-[#2a3446]">
               <div className="flex items-center justify-between gap-4 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                <span>Ingreso base</span>
+                <span>{incomeLabel}</span>
                 <span className="font-mono-num">
                   {formatMoney(income, currency)}
                 </span>
@@ -325,6 +327,14 @@ export function ProjectionAndUsdCharts() {
     displayCurrency === "USD"
       ? futureCommitmentsWithFixed.estimatedMonthlyIncomeUsd
       : futureCommitmentsWithFixed.estimatedMonthlyIncomeArs;
+
+  const isSalaryBasedIncome =
+    futureCommitmentsWithFixed.incomeSourceKind === "SALARY_CATEGORY" ||
+    futureCommitmentsWithFixed.incomeSourceKind === "SALARY_KEYWORD";
+  const incomeTooltipLabel = isSalaryBasedIncome
+    ? "Sueldo / Honorarios base"
+    : "Ingreso base";
+  const incomeRefLineLabel = isSalaryBasedIncome ? "Sueldo" : "Ingreso";
 
   const monthlyFixedDisplay =
     displayCurrency === "USD"
@@ -564,6 +574,7 @@ export function ProjectionAndUsdCharts() {
                         isDark={isDark}
                         currency={displayCurrency}
                         includeFixed
+                        incomeLabel={incomeTooltipLabel}
                       />
                     )}
                   />
@@ -575,7 +586,7 @@ export function ProjectionAndUsdCharts() {
                       strokeDasharray="5 4"
                       strokeWidth={1.5}
                       label={{
-                        value: "Ingreso",
+                        value: incomeRefLineLabel,
                         position: "insideTopRight",
                         fill: isDark ? "#34d399" : "#059669",
                         fontSize: 10,

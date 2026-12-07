@@ -15,7 +15,13 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
+import {
+  Badge,
+  Card,
+  CardContent,
+  CardHeader,
+  ConfirmDeleteModal,
+} from "@/components/ui/primitives";
 import { MfaSecurityCard } from "@/components/settings/mfa-security-card";
 import { useFinance } from "@/context/finance-context";
 import { downloadTextFile } from "@/lib/finance/browser-download";
@@ -63,6 +69,12 @@ export function SettingsView() {
   } = useFinance();
 
   // Estado Fondo Común compartido
+  const [pendingDelete, setPendingDelete] = useState<{
+    title: string;
+    description: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [deletingItem, setDeletingItem] = useState(false);
   const [newSharedName, setNewSharedName] = useState("Fondo Común / Casa");
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [sharedActionLoading, setSharedActionLoading] = useState(false);
@@ -790,7 +802,14 @@ export function SettingsView() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => deleteKeywordRule(rule.id)}
+                    aria-label={`Eliminar regla ${rule.palabra_clave}`}
+                    onClick={() =>
+                      setPendingDelete({
+                        title: "¿Eliminar regla automática?",
+                        description: `Se eliminará la regla para «${rule.palabra_clave}». Los movimientos ya cargados no se modifican.`,
+                        onConfirm: () => deleteKeywordRule(rule.id),
+                      })
+                    }
                     className="rounded-lg p-1 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -888,7 +907,13 @@ export function SettingsView() {
                   <button
                     type="button"
                     aria-label={`Eliminar categoría ${cat.nombre}`}
-                    onClick={() => deleteCategory(cat.id)}
+                    onClick={() =>
+                      setPendingDelete({
+                        title: "¿Eliminar categoría?",
+                        description: `Se eliminará la categoría personalizada «${cat.nombre}». Los movimientos asociados pasarán a General / Otros.`,
+                        onConfirm: () => deleteCategory(cat.id),
+                      })
+                    }
                     className="ml-0.5 rounded p-0.5 text-[#747b88] hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -928,6 +953,24 @@ export function SettingsView() {
       </Card>
 
       {state.mode === "supabase" && <MfaSecurityCard />}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title={pendingDelete?.title ?? "¿Eliminar?"}
+        description={pendingDelete?.description ?? ""}
+        loading={deletingItem}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeletingItem(true);
+          try {
+            await pendingDelete.onConfirm();
+            setPendingDelete(null);
+          } finally {
+            setDeletingItem(false);
+          }
+        }}
+      />
     </div>
   );
 }
