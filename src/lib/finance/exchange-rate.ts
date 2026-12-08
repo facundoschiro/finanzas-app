@@ -3,6 +3,7 @@ import type { ExchangeRate, ExchangeRateType } from "@/types/finance";
 
 export const DEFAULT_FALLBACK_RATES: Record<ExchangeRateType, number> = {
   MEP: 1180,
+  CCL: 1200,
   BLUE: 1210,
   OFICIAL: 1020,
   CRIPTO: 1195,
@@ -18,6 +19,7 @@ interface DolarApiItem {
 
 const CASA_TO_TYPE: Record<string, ExchangeRateType> = {
   bolsa: "MEP",
+  contadoconliqui: "CCL",
   blue: "BLUE",
   oficial: "OFICIAL",
   cripto: "CRIPTO",
@@ -86,6 +88,7 @@ export function getLatestRatesMap(
 ): Record<ExchangeRateType, number> {
   return {
     MEP: getLatestExchangeRate(rates, "MEP", fecha),
+    CCL: getLatestExchangeRate(rates, "CCL", fecha),
     BLUE: getLatestExchangeRate(rates, "BLUE", fecha),
     OFICIAL: getLatestExchangeRate(rates, "OFICIAL", fecha),
     CRIPTO: getLatestExchangeRate(rates, "CRIPTO", fecha),

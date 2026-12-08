@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { KpiAndChartsSection } from "@/components/dashboard/kpi-and-charts";
 import { SharedCouplePanel } from "@/components/dashboard/shared-couple-panel";
+import { ModuleSwitcher } from "@/components/layout/module-switcher";
 import {
   CashArqueoModal,
   QuickTransactionModal,
@@ -129,6 +130,7 @@ export function AppShell() {
               </p>
             </div>
           </div>
+          <ModuleSwitcher variant="sidebar" />
         </div>
 
         <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
@@ -355,8 +357,20 @@ export function AppShell() {
             </div>
           </div>
 
-          {/* HEADER MOBILE COMPACTO (2 FILAS LIMPIAS) */}
+          {/* HEADER MOBILE COMPACTO */}
           <div className="flex flex-col gap-2 lg:hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-[#e2dfd6]/60 pb-1.5 dark:border-[#1f2735]">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#111318] text-[10px] font-bold text-emerald-400 dark:bg-[#171d29]">
+                  BF
+                </div>
+                <span className="truncate text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                  Bitácora
+                </span>
+              </div>
+              <ModuleSwitcher variant="compact" />
+            </div>
+
             <div className="flex items-center justify-between gap-1.5">
               <div className="inline-flex min-w-0 items-center rounded-xl border border-[#e2dfd6] bg-[#eceae3]/75 p-0.5 dark:border-[#1f2735] dark:bg-[#11161f]">
                 {state.workspaces.map((ws) => {

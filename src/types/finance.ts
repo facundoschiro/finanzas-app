@@ -1,6 +1,6 @@
 export type WorkspaceType = "PERSONAL" | "SHARED";
 export type Currency = "ARS" | "USD";
-export type ExchangeRateType = "MEP" | "BLUE" | "OFICIAL" | "CRIPTO";
+export type ExchangeRateType = "MEP" | "CCL" | "BLUE" | "OFICIAL" | "CRIPTO";
 export type MemberRole = "OWNER" | "MEMBER";
 export type TransactionType = "INGRESO" | "EGRESO" | "AHORRO";
 export type TransactionStatus = "CONFIRMADO" | "PENDIENTE";

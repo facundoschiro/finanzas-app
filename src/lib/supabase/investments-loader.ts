@@ -1,0 +1,278 @@
+import {
+  DEFAULT_FALLBACK_RATES,
+  fetchDolarApiRates,
+  getLatestRatesMap,
+} from "@/lib/finance/exchange-rate";
+import { DEFAULT_INVESTMENT_SETTINGS } from "@/lib/investments/catalog";
+import { resolveQuotesForAssets } from "@/lib/investments/market-quotes";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { isMfaChallengeRequired } from "@/lib/supabase/mfa";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import type { ExchangeRate, Profile } from "@/types/finance";
+import type {
+  HydratedInvestmentsData,
+  InvestmentAsset,
+  InvestmentSettings,
+  InvestmentTransaction,
+} from "@/types/investments";
+
+function normalizeAssetRow(row: Record<string, unknown>): InvestmentAsset {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    ticker: String(row.ticker ?? "").toUpperCase(),
+    ticker_usd: row.ticker_usd ? String(row.ticker_usd).toUpperCase() : null,
+    ticker_usa: row.ticker_usa ? String(row.ticker_usa).toUpperCase() : null,
+    fci_slug: row.fci_slug ? String(row.fci_slug) : null,
+    nombre: String(row.nombre ?? ""),
+    asset_class: row.asset_class as InvestmentAsset["asset_class"],
+    valuation_profile:
+      (row.valuation_profile as InvestmentAsset["valuation_profile"]) ??
+      "OPERATIVA",
+    moneda_cotizacion:
+      (row.moneda_cotizacion as InvestmentAsset["moneda_cotizacion"]) ?? "ARS",
+    ratio_cedear:
+      row.ratio_cedear !== null && row.ratio_cedear !== undefined
+        ? Number(row.ratio_cedear)
+        : null,
+    quote_unit_divisor:
+      row.quote_unit_divisor !== null && row.quote_unit_divisor !== undefined
+        ? Number(row.quote_unit_divisor) || 1
+        : 1,
+    sector: row.sector ? String(row.sector) : null,
+    en_watchlist: Boolean(row.en_watchlist),
+    precio_manual_ars:
+      row.precio_manual_ars !== null && row.precio_manual_ars !== undefined
+        ? Number(row.precio_manual_ars)
+        : null,
+    precio_manual_usd:
+      row.precio_manual_usd !== null && row.precio_manual_usd !== undefined
+        ? Number(row.precio_manual_usd)
+        : null,
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+function normalizeTransactionRow(
+  row: Record<string, unknown>
+): InvestmentTransaction {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    asset_id: String(row.asset_id),
+    tipo: row.tipo as InvestmentTransaction["tipo"],
+    fecha: String(row.fecha),
+    cantidad: Number(row.cantidad) || 0,
+    precio_unitario: Number(row.precio_unitario) || 0,
+    moneda: (row.moneda as InvestmentTransaction["moneda"]) ?? "ARS",
+    comision: Number(row.comision) || 0,
+    impuestos: Number(row.impuestos) || 0,
+    fx_rate_snapshot: Number(row.fx_rate_snapshot) || 1,
+    fx_rate_tipo:
+      (row.fx_rate_tipo as InvestmentTransaction["fx_rate_tipo"]) ?? "CCL",
+    split_factor:
+      row.split_factor !== null && row.split_factor !== undefined
+        ? Number(row.split_factor)
+        : null,
+    broker: row.broker ? String(row.broker) : null,
+    notas: row.notas ? String(row.notas) : null,
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+function normalizeSettingsRow(
+  row: Record<string, unknown> | null | undefined,
+  userId: string
+): InvestmentSettings {
+  if (!row) {
+    return {
+      user_id: userId,
+      ...DEFAULT_INVESTMENT_SETTINGS,
+    };
+  }
+
+  return {
+    user_id: userId,
+    dolar_referencia:
+      row.dolar_referencia === "MEP" ? "MEP" : "CCL",
+    moneda_display: row.moneda_display === "ARS" ? "ARS" : "USD",
+    comision_broker_pct:
+      row.comision_broker_pct !== undefined
+        ? Number(row.comision_broker_pct)
+        : DEFAULT_INVESTMENT_SETTINGS.comision_broker_pct,
+    derechos_mercado_pct:
+      row.derechos_mercado_pct !== undefined
+        ? Number(row.derechos_mercado_pct)
+        : DEFAULT_INVESTMENT_SETTINGS.derechos_mercado_pct,
+    iva_comisiones_pct:
+      row.iva_comisiones_pct !== undefined
+        ? Number(row.iva_comisiones_pct)
+        : DEFAULT_INVESTMENT_SETTINGS.iva_comisiones_pct,
+    swr_default_pct:
+      row.swr_default_pct !== undefined
+        ? Number(row.swr_default_pct)
+        : DEFAULT_INVESTMENT_SETTINGS.swr_default_pct,
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export function buildEmptyInvestmentsSnapshot(): HydratedInvestmentsData {
+  return {
+    mode: "demo",
+    currentUser: {
+      id: "local-user",
+      nombre: "Modo Local",
+      email: "local@bitacora.app",
+      telegram_chat_id: null,
+    },
+    settings: { ...DEFAULT_INVESTMENT_SETTINGS },
+    assets: [],
+    transactions: [],
+    exchangeRates: [],
+    initialQuotes: {},
+  };
+}
+
+export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsData | null> {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return null;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return null;
+
+  const hasVerifiedFactor = (user.factors ?? []).some(
+    (factor) => factor.status === "verified"
+  );
+  const { data: aalData } =
+    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+
+  if (
+    isMfaChallengeRequired({
+      currentLevel: aalData?.currentLevel,
+      nextLevel: aalData?.nextLevel,
+      hasVerifiedFactor,
+    })
+  ) {
+    return null;
+  }
+
+  const [
+    { data: profileData },
+    { data: settingsData },
+    { data: assetsData },
+    { data: txData },
+    { data: ratesData },
+  ] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase
+      .from("inv_user_settings")
+      .select("*")
+      .eq("user_id", user.id)
+      .maybeSingle()
+      .then((res) => (res.error ? { data: null } : res)),
+    supabase
+      .from("inv_assets")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("ticker", { ascending: true })
+      .then((res) => (res.error ? { data: [] } : res)),
+    supabase
+      .from("inv_transactions")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("fecha", { ascending: false })
+      .order("created_at", { ascending: false })
+      .then((res) => (res.error ? { data: [] } : res)),
+    supabase
+      .from("exchange_rates")
+      .select("*")
+      .order("fecha", { ascending: false })
+      .limit(150)
+      .then((res) => (res.error ? { data: [] } : res)),
+  ]);
+
+  const currentUser: Profile = (profileData as Profile | null) ?? {
+    id: user.id,
+    nombre:
+      (user.user_metadata?.full_name as string | undefined) ||
+      (user.user_metadata?.name as string | undefined) ||
+      user.email?.split("@")[0] ||
+      "Usuario",
+    email: user.email ?? "",
+    telegram_chat_id: null,
+  };
+
+  let exchangeRates: ExchangeRate[] = (
+    (ratesData ?? []) as Array<Record<string, unknown>>
+  ).map((r) => ({
+    ...(r.id ? { id: String(r.id) } : {}),
+    fecha: String(r.fecha),
+    tipo: r.tipo as ExchangeRate["tipo"],
+    compra: Number(r.compra) || 0,
+    venta: Number(r.venta) || 0,
+  }));
+
+  // Asegurar presencia de CCL si la tabla aún no corrió cron hoy
+  const hasCcl = exchangeRates.some((r) => r.tipo === "CCL");
+  if (exchangeRates.length === 0 || !hasCcl) {
+    try {
+      const liveRates = await fetchDolarApiRates();
+      if (liveRates.length > 0) {
+        const merged = [...liveRates, ...exchangeRates];
+        exchangeRates = merged;
+      }
+    } catch {
+      // Fallback al mapa estático
+    }
+  }
+
+  const assets = ((assetsData ?? []) as Array<Record<string, unknown>>).map(
+    normalizeAssetRow
+  );
+  const transactions = ((txData ?? []) as Array<Record<string, unknown>>).map(
+    normalizeTransactionRow
+  );
+  const settings = normalizeSettingsRow(
+    settingsData as Record<string, unknown> | null,
+    user.id
+  );
+
+  const ratesMap =
+    exchangeRates.length > 0
+      ? getLatestRatesMap(exchangeRates)
+      : DEFAULT_FALLBACK_RATES;
+
+  let initialQuotes = {};
+  if (assets.length > 0) {
+    try {
+      const resolved = await resolveQuotesForAssets({
+        assets,
+        ratesMap,
+        forceRefresh: false,
+      });
+      initialQuotes = resolved.quotes;
+    } catch {
+      // El cliente reintenta sin bloquear el render inicial
+    }
+  }
+
+  return {
+    mode: "supabase",
+    currentUser,
+    settings,
+    assets,
+    transactions,
+    exchangeRates,
+    initialQuotes,
+  };
+}
