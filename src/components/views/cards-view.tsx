@@ -2,8 +2,11 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  ArrowUpRight,
   Calculator,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   CreditCard as CardIcon,
   Pencil,
   Plus,
@@ -24,7 +27,10 @@ import { useFinance } from "@/context/finance-context";
 import {
   compareInstallmentsVsCash,
   estimateDaysToFirstDueDate,
+  summarizeCardStatementPeriod,
+  type CardStatementItem,
 } from "@/lib/finance/installments";
+import { makeCardTipoFilter } from "@/lib/finance/movement-sorting";
 import {
   addMonthsToPeriod,
   formatDateDisplay,
@@ -51,9 +57,19 @@ export function CardsView() {
     openQuickTxModal,
     markStatementPaid,
     deleteInstallmentPlan,
+    navigateToTransactionsWithFilter,
   } = useFinance();
 
   const [editingPlan, setEditingPlan] = useState<InstallmentPlan | null>(null);
+  const [expandedStatementSections, setExpandedStatementSections] = useState<
+    Record<string, boolean>
+  >({});
+  const toggleStatementSection = (key: string) => {
+    setExpandedStatementSections((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
   const [pendingDelete, setPendingDelete] = useState<{
     title: string;
     description: string;
@@ -201,32 +217,19 @@ export function CardsView() {
           o.periodo === selectedPeriod
       );
 
-      const cuotasArs = cardInstallments.reduce((acc, inst) => {
-        const plan = planMap.get(inst.plan_id);
-        if (!plan) return acc;
-        const val =
-          plan.moneda === "USD"
-            ? inst.monto_cuota * (inst.fx_rate_snapshot ?? currentFxRate)
-            : inst.monto_cuota;
-        return acc + val;
-      }, 0);
-
-      const impuestosArs = override?.impuestos_resumen_ars ?? 0;
-      const totalArs = cuotasArs + impuestosArs;
-      const hasPending = cardInstallments.some((i) => i.estado === "PENDIENTE");
-
-      return {
-        card,
-        override,
+      const summary = summarizeCardStatementPeriod({
         items: cardInstallments.map((inst) => ({
           inst,
           plan: planMap.get(inst.plan_id)!,
         })),
+        impuestosArs: override?.impuestos_resumen_ars ?? 0,
+      });
+
+      return {
+        card,
+        override,
         nextPeriodCount,
-        cuotasArs,
-        impuestosArs,
-        totalArs,
-        hasPending,
+        ...summary,
       };
     });
   }, [
@@ -237,8 +240,95 @@ export function CardsView() {
     activeWorkspace.id,
     selectedPeriod,
     nextPeriod,
-    currentFxRate,
   ]);
+
+  const formatCurrencySubtotal = (ars: number, usd: number) => {
+    if (usd > 0 && ars > 0) {
+      return `${formatMoney(ars, "ARS")} + ${formatMoney(usd, "USD")}`;
+    }
+    if (usd > 0) {
+      return formatMoney(usd, "USD");
+    }
+    return formatMoney(ars, "ARS");
+  };
+
+  const renderStatementItemRow = (
+    { inst, plan }: CardStatementItem,
+    cardNombre: string
+  ) => (
+    <div
+      key={inst.id}
+      className="flex flex-col gap-1.5 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-2 dark:border-[#2a3446] dark:bg-[#11161f]"
+    >
+      <div className="flex items-start justify-between gap-2 sm:items-center">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+          <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+            {plan.descripcion}
+          </span>
+          <span className="font-mono-num text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+            {plan.cantidad_cuotas > 1
+              ? `(${inst.numero_cuota}/${plan.cantidad_cuotas})`
+              : formatDateDisplay(plan.fecha_compra)}
+          </span>
+          <div className="hidden sm:inline-flex">
+            <ExpenseClassificationBadge
+              compact
+              esFijo={Boolean(plan.es_fijo)}
+              esNecesario={plan.es_necesario}
+            />
+          </div>
+        </div>
+        <span className="font-mono-num shrink-0 font-bold text-[#111318] sm:hidden dark:text-[#f3f4f6]">
+          {formatMoney(inst.monto_cuota, plan.moneda)}
+        </span>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 sm:justify-end">
+        <div className="sm:hidden">
+          <ExpenseClassificationBadge
+            compact
+            esFijo={Boolean(plan.es_fijo)}
+            esNecesario={plan.es_necesario}
+          />
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono-num hidden font-bold text-[#111318] sm:inline dark:text-[#f3f4f6]">
+            {formatMoney(inst.monto_cuota, plan.moneda)}
+          </span>
+          <Badge variant={inst.estado === "PAGADA" ? "success" : "warning"}>
+            {inst.estado}
+          </Badge>
+          <button
+            type="button"
+            onClick={() => setEditingPlan(plan)}
+            aria-label={`Editar ${plan.descripcion}`}
+            className="rounded-lg p-1 text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
+            title="Editar compra en tarjeta"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setPendingDelete({
+                title: "¿Eliminar compra en tarjeta?",
+                description:
+                  plan.cantidad_cuotas > 1
+                    ? `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) junto con sus ${plan.cantidad_cuotas} cuotas asociadas.`
+                    : `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) del resumen de ${cardNombre}.`,
+                onConfirm: () => deleteInstallmentPlan(plan.id),
+              })
+            }
+            aria-label={`Eliminar ${plan.descripcion}`}
+            className="rounded-lg p-1 text-[#747b88] transition hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+            title="Eliminar compra/plan de tarjeta"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -462,227 +552,277 @@ export function CardsView() {
           />
         </CardHeader>
 
-        <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <CardContent className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
           {statementsByCard.map(
             ({
               card,
               override,
               items,
+              cuotas,
+              onePay,
               nextPeriodCount,
-              cuotasArs,
+              consumosArs,
               impuestosArs,
               totalArs,
+              totalUsd,
               hasPending,
-            }) => (
-              <div
-                key={card.id}
-                className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-4 dark:border-[#1f2735] dark:bg-[#171d29]"
-              >
-                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                      {card.nombre}
-                    </h4>
-                    <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                      Total resumen:{" "}
-                      <strong className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
-                        {formatMoney(totalArs, "ARS")}
-                      </strong>
-                      {impuestosArs > 0 && (
-                        <span className="font-mono-num text-[11px]">
-                          {" "}
-                          (Cuotas {formatMoney(cuotasArs, "ARS")} + Impuestos{" "}
-                          {formatMoney(impuestosArs, "ARS")})
-                        </span>
-                      )}
-                    </p>
-                    {(override?.fecha_cierre_real || override?.fecha_vencimiento_real) && (
-                      <p className="font-mono-num mt-0.5 text-[11px] text-indigo-700 dark:text-indigo-400">
-                        {override.fecha_cierre_real &&
-                          `Cierre: ${formatDateDisplay(override.fecha_cierre_real)} `}
-                        {override.fecha_vencimiento_real &&
-                          `· Vto: ${formatDateDisplay(override.fecha_vencimiento_real)}`}
+            }) => {
+              const cuotasKey = `${card.id}:cuotas`;
+              const onePayKey = `${card.id}:onepay`;
+              const cuotasOpen = Boolean(expandedStatementSections[cuotasKey]);
+              const onePayOpen = Boolean(expandedStatementSections[onePayKey]);
+
+              return (
+                <div
+                  key={card.id}
+                  className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-4 dark:border-[#1f2735] dark:bg-[#171d29]"
+                >
+                  <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                        {card.nombre}
+                      </h4>
+                      <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                        Total resumen:{" "}
+                        {totalUsd > 0 && totalArs === 0 ? (
+                          <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                            {formatMoney(totalUsd, "USD")}
+                          </strong>
+                        ) : (
+                          <>
+                            <strong className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
+                              {formatMoney(totalArs, "ARS")}
+                            </strong>
+                            {totalUsd > 0 && (
+                              <>
+                                {" + "}
+                                <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                                  {formatMoney(totalUsd, "USD")}
+                                </strong>
+                              </>
+                            )}
+                          </>
+                        )}
+                        {impuestosArs > 0 && (
+                          <span className="font-mono-num block text-[11px] sm:inline">
+                            {" "}
+                            (Consumos {formatMoney(consumosArs, "ARS")} + Impuestos{" "}
+                            {formatMoney(impuestosArs, "ARS")})
+                          </span>
+                        )}
                       </p>
-                    )}
+                      {(override?.fecha_cierre_real ||
+                        override?.fecha_vencimiento_real) && (
+                        <p className="font-mono-num mt-0.5 text-[11px] text-indigo-700 dark:text-indigo-400">
+                          {override.fecha_cierre_real &&
+                            `Cierre: ${formatDateDisplay(override.fecha_cierre_real)} `}
+                          {override.fecha_vencimiento_real &&
+                            `· Vto: ${formatDateDisplay(override.fecha_vencimiento_real)}`}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenStatementOverride(card.id, override)
+                        }
+                        className="rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#eceae3] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#d1d5db]"
+                      >
+                        Impuestos / Fechas
+                      </button>
+                      {items.length > 0 &&
+                        (hasPending ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              markStatementPaid(card.id, selectedPeriod)
+                            }
+                            className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Marcar pagado
+                          </button>
+                        ) : (
+                          <Badge variant="success">Resumen pagado</Badge>
+                        ))}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenStatementOverride(card.id, override)}
-                      className="rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:bg-[#eceae3] dark:border-[#2a3446] dark:bg-[#11161f] dark:text-[#d1d5db]"
-                    >
-                      Impuestos / Fechas
-                    </button>
-                    {items.length > 0 &&
-                      (hasPending ? (
+                  {openOverrideCardId === card.id && (
+                    <div className="mb-3 space-y-2 rounded-xl border border-indigo-200 bg-white p-3 dark:border-indigo-800/70 dark:bg-[#11161f]">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
+                            Cierre real
+                          </label>
+                          <DateInput
+                            value={ovCierreReal}
+                            onChange={setOvCierreReal}
+                            ariaLabel="Cierre real"
+                            className={`${inputClass} font-mono-num`}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
+                            Vencimiento real
+                          </label>
+                          <DateInput
+                            value={ovVtoReal}
+                            onChange={setOvVtoReal}
+                            ariaLabel="Vencimiento real"
+                            className={`${inputClass} font-mono-num`}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
+                            Impuestos / Sellos ($)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={ovImpuestos}
+                            onChange={(e) => setOvImpuestos(e.target.value)}
+                            className={`${inputClass} font-mono-num font-bold`}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => markStatementPaid(card.id, selectedPeriod)}
-                          className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          onClick={() => handleSaveStatementOverride(card.id)}
+                          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Marcar pagado
+                          Guardar ajuste resumen
                         </button>
-                      ) : (
-                        <Badge variant="success">Resumen pagado</Badge>
-                      ))}
-                  </div>
-                </div>
-
-                {openOverrideCardId === card.id && (
-                  <div className="mb-3 space-y-2 rounded-xl border border-indigo-200 bg-white p-3 dark:border-indigo-800/70 dark:bg-[#11161f]">
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
-                          Cierre real
-                        </label>
-                        <DateInput
-                          value={ovCierreReal}
-                          onChange={setOvCierreReal}
-                          ariaLabel="Cierre real"
-                          className={`${inputClass} font-mono-num`}
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
-                          Vencimiento real
-                        </label>
-                        <DateInput
-                          value={ovVtoReal}
-                          onChange={setOvVtoReal}
-                          ariaLabel="Vencimiento real"
-                          className={`${inputClass} font-mono-num`}
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#9ca3af]">
-                          Impuestos / Sellos ($)
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={ovImpuestos}
-                          onChange={(e) => setOvImpuestos(e.target.value)}
-                          className={`${inputClass} font-mono-num font-bold`}
-                        />
                       </div>
                     </div>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleSaveStatementOverride(card.id)}
-                        className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-                      >
-                        Guardar ajuste resumen
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  )}
 
-                {items.length === 0 && impuestosArs === 0 ? (
-                  <div className="space-y-1.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
-                    <p>Sin cuotas ni impuestos imputados a {formatPeriodLong(selectedPeriod)}.</p>
-                    {nextPeriodCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPeriod(nextPeriod)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
-                      >
-                        Tenés {nextPeriodCount} cuota(s) en {formatPeriodLong(nextPeriod)} (cierra el {card.dia_cierre_habitual} · vto el {card.dia_vencimiento_habitual}) → Ver
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {items.map(({ inst, plan }) => (
-                      <div
-                        key={inst.id}
-                        className="flex flex-col gap-1.5 rounded-lg border border-[#e2dfd6] bg-white px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-2 dark:border-[#2a3446] dark:bg-[#11161f]"
-                      >
-                        <div className="flex items-start justify-between gap-2 sm:items-center">
-                          <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-                            <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                              {plan.descripcion}
+                  {items.length === 0 && impuestosArs === 0 ? (
+                    <div className="space-y-1.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+                      <p>
+                        Sin consumos ni impuestos imputados a{" "}
+                        {formatPeriodLong(selectedPeriod)}.
+                      </p>
+                      {nextPeriodCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPeriod(nextPeriod)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
+                        >
+                          Tenés {nextPeriodCount} consumo(s) en{" "}
+                          {formatPeriodLong(nextPeriod)} (cierra el{" "}
+                          {card.dia_cierre_habitual} · vto el{" "}
+                          {card.dia_vencimiento_habitual}) → Ver
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {cuotas.items.length > 0 && (
+                        <div className="overflow-hidden rounded-xl border border-[#e2dfd6] bg-white/70 dark:border-[#2a3446] dark:bg-[#11161f]/60">
+                          <button
+                            type="button"
+                            aria-expanded={cuotasOpen}
+                            onClick={() => toggleStatementSection(cuotasKey)}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-white dark:hover:bg-[#11161f]"
+                          >
+                            <span className="flex items-center gap-1.5 font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                              {cuotasOpen ? (
+                                <ChevronDown className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5 text-[#747b88] dark:text-[#9ca3af]" />
+                              )}
+                              Cuotas
+                              <span className="font-mono-num rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                                {cuotas.items.length}
+                              </span>
                             </span>
-                            <span className="font-mono-num text-[#747b88] dark:text-[#9ca3af]">
-                              ({inst.numero_cuota}/{plan.cantidad_cuotas})
+                            <span className="font-mono-num text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                              {formatCurrencySubtotal(
+                                cuotas.totalArs,
+                                cuotas.totalUsd
+                              )}
                             </span>
-                            <div className="hidden sm:inline-flex">
-                              <ExpenseClassificationBadge
-                                compact
-                                esFijo={Boolean(plan.es_fijo)}
-                                esNecesario={plan.es_necesario}
-                              />
+                          </button>
+                          {cuotasOpen && (
+                            <div className="max-h-80 space-y-1.5 overflow-y-auto border-t border-[#e2dfd6] p-2 dark:border-[#2a3446]">
+                              {cuotas.items.map((item) =>
+                                renderStatementItemRow(item, card.nombre)
+                              )}
                             </div>
-                          </div>
-                          <span className="font-mono-num shrink-0 font-bold text-[#111318] sm:hidden dark:text-[#f3f4f6]">
-                            {formatMoney(inst.monto_cuota, plan.moneda)}
+                          )}
+                        </div>
+                      )}
+
+                      {onePay.items.length > 0 && (
+                        <div className="overflow-hidden rounded-xl border border-[#e2dfd6] bg-white/70 dark:border-[#2a3446] dark:bg-[#11161f]/60">
+                          <button
+                            type="button"
+                            aria-expanded={onePayOpen}
+                            onClick={() => toggleStatementSection(onePayKey)}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-white dark:hover:bg-[#11161f]"
+                          >
+                            <span className="flex items-center gap-1.5 font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                              {onePayOpen ? (
+                                <ChevronDown className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5 text-[#747b88] dark:text-[#9ca3af]" />
+                              )}
+                              Consumos en 1 pago
+                              <span className="font-mono-num rounded-full bg-[#eceae3] px-1.5 py-0.5 text-[10px] font-bold text-[#49505b] dark:bg-[#1f2735] dark:text-[#d1d5db]">
+                                {onePay.items.length}
+                              </span>
+                            </span>
+                            <span className="font-mono-num text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
+                              {formatCurrencySubtotal(
+                                onePay.totalArs,
+                                onePay.totalUsd
+                              )}
+                            </span>
+                          </button>
+                          {onePayOpen && (
+                            <div className="max-h-80 space-y-1.5 overflow-y-auto border-t border-[#e2dfd6] p-2 dark:border-[#2a3446]">
+                              {onePay.items.map((item) =>
+                                renderStatementItemRow(item, card.nombre)
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {impuestosArs > 0 && (
+                        <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs dark:border-amber-800/70 dark:bg-amber-950/30">
+                          <span className="font-semibold text-amber-950 dark:text-amber-200">
+                            Impuestos, sellos y cargos del resumen
+                          </span>
+                          <span className="font-mono-num font-bold text-amber-900 dark:text-amber-300">
+                            {formatMoney(impuestosArs, "ARS")}
                           </span>
                         </div>
+                      )}
 
-                        <div className="flex items-center justify-between gap-2 sm:justify-end">
-                          <div className="sm:hidden">
-                            <ExpenseClassificationBadge
-                              compact
-                              esFijo={Boolean(plan.es_fijo)}
-                              esNecesario={plan.es_necesario}
-                            />
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono-num hidden font-bold text-[#111318] sm:inline dark:text-[#f3f4f6]">
-                              {formatMoney(inst.monto_cuota, plan.moneda)}
-                            </span>
-                            <Badge
-                              variant={inst.estado === "PAGADA" ? "success" : "warning"}
-                            >
-                              {inst.estado}
-                            </Badge>
-                            <button
-                              type="button"
-                              onClick={() => setEditingPlan(plan)}
-                              aria-label={`Editar ${plan.descripcion}`}
-                              className="rounded-lg p-1 text-[#747b88] transition hover:bg-[#eceae3] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:bg-[#171d29] dark:hover:text-[#f3f4f6]"
-                              title="Editar compra en tarjeta"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingDelete({
-                                  title: "¿Eliminar compra en tarjeta?",
-                                  description:
-                                    plan.cantidad_cuotas > 1
-                                      ? `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) junto con sus ${plan.cantidad_cuotas} cuotas asociadas.`
-                                      : `Se eliminará «${plan.descripcion}» (${formatMoney(plan.monto_total, plan.moneda)}) del resumen de ${card.nombre}.`,
-                                  onConfirm: () => deleteInstallmentPlan(plan.id),
-                                })
-                              }
-                              aria-label={`Eliminar ${plan.descripcion}`}
-                              className="rounded-lg p-1 text-[#747b88] transition hover:bg-rose-50 hover:text-rose-600 dark:text-[#9ca3af] dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                              title="Eliminar compra/plan de tarjeta"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
+                      <div className="flex justify-end pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigateToTransactionsWithFilter({
+                              tipo: makeCardTipoFilter(card.id),
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
+                        >
+                          Ver en Movimientos
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    ))}
-                    {impuestosArs > 0 && (
-                      <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs dark:border-amber-800/70 dark:bg-amber-950/30">
-                        <span className="font-semibold text-amber-950 dark:text-amber-200">
-                          Impuestos, sellos y cargos del resumen
-                        </span>
-                        <span className="font-mono-num font-bold text-amber-900 dark:text-amber-300">
-                          {formatMoney(impuestosArs, "ARS")}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
+                    </div>
+                  )}
+                </div>
+              );
+            }
           )}
         </CardContent>
       </Card>

@@ -22,6 +22,7 @@ import {
   rebuildInstallmentsForPlanEdit,
   suggestFirstStatementPeriod,
 } from "@/lib/finance/installments";
+import { partitionStatementLinesForImport } from "@/lib/finance/statement-reconciler";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { loadInitialFinanceData } from "@/lib/supabase/data-loader";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -841,35 +842,12 @@ export async function importReconciledStatementAction(input: {
   };
   const latestFx = resolveRate(fallbackDate);
 
-  const planSpecs: Array<{
-    line: ImportStatementLineInput;
-    firstPeriod: string;
-    cantidadCuotas: number;
-    fechaCompra: string;
-  }> = [];
-  const txSpecs: ImportStatementLineInput[] = [];
-
-  for (const line of newLines) {
-    if (
-      cardId &&
-      line.tipo === "EGRESO" &&
-      typeof line.cantidadCuotas === "number" &&
-      line.cantidadCuotas > 1 &&
-      typeof line.cuotaActual === "number" &&
-      line.cuotaActual >= 1
-    ) {
-      const cantidadCuotas = Math.min(60, Math.max(2, Math.round(line.cantidadCuotas)));
-      const cuotaActual = Math.min(cantidadCuotas, Math.max(1, Math.round(line.cuotaActual)));
-      planSpecs.push({
-        line,
-        cantidadCuotas,
-        firstPeriod: addMonthsToPeriod(input.period, -(cuotaActual - 1)),
-        fechaCompra: sanitizeIsoDate(line.fecha, fallbackDate),
-      });
-    } else {
-      txSpecs.push(line);
-    }
-  }
+  const { planSpecs, txSpecs } = partitionStatementLinesForImport({
+    lines: newLines,
+    cardId,
+    period: input.period,
+    fallbackDate,
+  });
 
   if (!cardId && taxLines.length > 0) {
     for (const tax of taxLines) {
@@ -886,7 +864,7 @@ export async function importReconciledStatementAction(input: {
   const createdInstallments: Installment[] = [];
   const createdTransactions: Transaction[] = [];
 
-  // 1. Bulk insert de planes en cuotas y sus cuotas generadas
+  // 1. Bulk insert de compras con tarjeta (1 pago y cuotas) y sus cuotas generadas
   if (planSpecs.length > 0 && cardId) {
     const planRows = planSpecs.map(({ line, cantidadCuotas, fechaCompra }) => {
       const montoCuota = Math.max(0.01, Number(line.monto) || 0.01);
@@ -894,7 +872,10 @@ export async function importReconciledStatementAction(input: {
         workspace_id: input.workspaceId,
         card_id: cardId,
         paid_by_user_id: user.id,
-        descripcion: String(line.descripcion || "Compra en cuotas").trim(),
+        descripcion: String(
+          line.descripcion ||
+            (cantidadCuotas > 1 ? "Compra en cuotas" : "Consumo con tarjeta")
+        ).trim(),
         monto_total: Number((montoCuota * cantidadCuotas).toFixed(2)),
         moneda: line.moneda === "USD" ? "USD" : "ARS",
         cantidad_cuotas: cantidadCuotas,
@@ -908,19 +889,22 @@ export async function importReconciledStatementAction(input: {
       };
     });
 
-    const { data: insertedPlansData, error: plansErr } = await supabase
-      .from("installment_plans")
-      .insert(planRows)
-      .select("*");
+    const insertedPlans: InstallmentPlan[] = [];
+    for (const batch of chunkArray(planRows, 500)) {
+      const { data: insertedPlansData, error: plansErr } = await supabase
+        .from("installment_plans")
+        .insert(batch)
+        .select("*");
 
-    if (plansErr || !insertedPlansData) {
-      return {
-        ok: false as const,
-        error: plansErr?.message ?? "Error importando compras en cuotas.",
-      };
+      if (plansErr || !insertedPlansData) {
+        return {
+          ok: false as const,
+          error: plansErr?.message ?? "Error importando compras con tarjeta.",
+        };
+      }
+      insertedPlans.push(...(insertedPlansData as InstallmentPlan[]));
     }
 
-    const insertedPlans = insertedPlansData as InstallmentPlan[];
     createdPlans.push(...insertedPlans);
 
     const installmentsToInsert: Array<{

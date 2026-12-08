@@ -1042,6 +1042,96 @@ export function parseAndReconcileStatement(params: {
   });
 }
 
+export interface StatementLineForImport {
+  tipo: TransactionType;
+  descripcion: string;
+  monto: number;
+  moneda: Currency;
+  es_fijo: boolean;
+  es_necesario: boolean;
+  category_id: string | null;
+  metodo_pago: PaymentMethod;
+  fecha: string;
+  cuotaActual?: number;
+  cantidadCuotas?: number;
+}
+
+export interface CardPlanImportSpec<
+  T extends StatementLineForImport = StatementLineForImport,
+> {
+  line: T;
+  cantidadCuotas: number;
+  firstPeriod: string;
+  fechaCompra: string;
+}
+
+/**
+ * Clasifica las líneas nuevas de un resumen al importar:
+ * - Si hay tarjeta destino (`cardId`) y la línea es un `EGRESO`, TODAS las compras
+ *   (tanto en cuotas como en 1 pago) se vinculan a la tarjeta como `InstallmentPlan`
+ *   (con `cantidadCuotas = 1` para 1 pago), manteniendo paridad total con la carga manual.
+ * - Devoluciones / reintegros (`INGRESO`), ahorros o líneas sin tarjeta destino van como `Transaction`.
+ */
+export function partitionStatementLinesForImport<
+  T extends StatementLineForImport,
+>(params: {
+  lines: T[];
+  cardId: string | null | undefined;
+  period: string;
+  fallbackDate: string;
+}): {
+  planSpecs: Array<CardPlanImportSpec<T>>;
+  txSpecs: T[];
+} {
+  const { lines, cardId, period, fallbackDate } = params;
+  const planSpecs: Array<CardPlanImportSpec<T>> = [];
+  const txSpecs: T[] = [];
+
+  for (const line of lines) {
+    if (cardId && line.tipo === "EGRESO") {
+      const isMulti =
+        typeof line.cantidadCuotas === "number" &&
+        line.cantidadCuotas > 1 &&
+        typeof line.cuotaActual === "number" &&
+        line.cuotaActual >= 1;
+
+      const fechaCompra =
+        typeof line.fecha === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(line.fecha.trim())
+          ? line.fecha.trim()
+          : fallbackDate;
+
+      if (isMulti) {
+        const cantidadCuotas = Math.min(
+          60,
+          Math.max(2, Math.round(line.cantidadCuotas!))
+        );
+        const cuotaActual = Math.min(
+          cantidadCuotas,
+          Math.max(1, Math.round(line.cuotaActual!))
+        );
+        planSpecs.push({
+          line,
+          cantidadCuotas,
+          firstPeriod: addMonthsToPeriod(period, -(cuotaActual - 1)),
+          fechaCompra,
+        });
+      } else {
+        planSpecs.push({
+          line,
+          cantidadCuotas: 1,
+          firstPeriod: period,
+          fechaCompra,
+        });
+      }
+    } else {
+      txSpecs.push(line);
+    }
+  }
+
+  return { planSpecs, txSpecs };
+}
+
 export function buildSampleStatementForPeriod(period: string): string {
   const [year, month] = period.split("-");
   const mm = month || "11";

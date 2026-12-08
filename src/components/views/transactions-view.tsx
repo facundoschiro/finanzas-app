@@ -209,6 +209,8 @@ export function TransactionsView() {
     currentFxRate,
     savingsSummary,
     budgetSummary,
+    transactionsTipoFilter,
+    setTransactionsTipoFilter,
     transactionsQuadrantFilter,
     setTransactionsQuadrantFilter,
     transactionsCategoryFilter,
@@ -223,7 +225,8 @@ export function TransactionsView() {
   } = useFinance();
 
   const [search, setSearch] = useState("");
-  const [tipoFilter, setTipoFilter] = useState<MovementTipoFilter>("ALL");
+  const tipoFilter = transactionsTipoFilter;
+  const setTipoFilter = setTransactionsTipoFilter;
   const quadrant = transactionsQuadrantFilter;
   const setQuadrant = setTransactionsQuadrantFilter;
   const categoryFilter = transactionsCategoryFilter;

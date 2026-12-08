@@ -57,7 +57,11 @@ import {
   calculateWorkspaceSavingsSummary,
   convertGoalCurrency,
 } from "@/lib/finance/savings";
-import type { ReconciledStatementLine } from "@/lib/finance/statement-reconciler";
+import type { MovementTipoFilter } from "@/lib/finance/movement-sorting";
+import {
+  partitionStatementLinesForImport,
+  type ReconciledStatementLine,
+} from "@/lib/finance/statement-reconciler";
 import { createClient } from "@/lib/supabase/client";
 import {
   addMonthsToPeriod,
@@ -255,6 +259,8 @@ interface FinanceContextValue {
   toggleTheme: () => void;
   activeNavTab: NavTab;
   setActiveNavTab: (tab: NavTab) => void;
+  transactionsTipoFilter: MovementTipoFilter;
+  setTransactionsTipoFilter: (tipo: MovementTipoFilter) => void;
   transactionsQuadrantFilter: QuadrantFilter;
   setTransactionsQuadrantFilter: (q: QuadrantFilter) => void;
   transactionsCategoryFilter: string;
@@ -263,6 +269,7 @@ interface FinanceContextValue {
   navigateToTransactionsWithFilter: (filter: {
     quadrant?: QuadrantFilter;
     category?: string;
+    tipo?: MovementTipoFilter;
   }) => void;
   reconcileModalOpen: boolean;
   reconcileInitialSource: "CREDIT_CARD" | "MERCADO_PAGO";
@@ -523,6 +530,8 @@ export function FinanceProvider({
   const [displayCurrency, setDisplayCurrency] = useState<Currency>("ARS");
   const [theme, setTheme] = useState<AppTheme>("light");
   const [activeNavTab, setActiveNavTab] = useState<NavTab>("dashboard");
+  const [transactionsTipoFilter, setTransactionsTipoFilter] =
+    useState<MovementTipoFilter>("ALL");
   const [transactionsQuadrantFilter, setTransactionsQuadrantFilter] =
     useState<QuadrantFilter>("ALL");
   const [transactionsCategoryFilter, setTransactionsCategoryFilter] =
@@ -613,7 +622,12 @@ export function FinanceProvider({
   }, []);
 
   const navigateToTransactionsWithFilter = useCallback(
-    (filter: { quadrant?: QuadrantFilter; category?: string }) => {
+    (filter: {
+      quadrant?: QuadrantFilter;
+      category?: string;
+      tipo?: MovementTipoFilter;
+    }) => {
+      setTransactionsTipoFilter(filter.tipo ?? "ALL");
       setTransactionsQuadrantFilter(filter.quadrant ?? "ALL");
       setTransactionsCategoryFilter(filter.category ?? "ALL");
       setActiveNavTab("transactions");
@@ -2505,81 +2519,84 @@ export function FinanceProvider({
       const createdInsts: Installment[] = [];
       const isShared = activeWorkspace.tipo === "SHARED";
 
-      for (const line of activeNewLines) {
+      const { planSpecs, txSpecs } = partitionStatementLinesForImport({
+        lines: activeNewLines,
+        cardId: params.cardId ?? null,
+        period: params.period,
+        fallbackDate: `${params.period}-10`,
+      });
+
+      for (const { line, cantidadCuotas, firstPeriod, fechaCompra } of planSpecs) {
+        if (!params.cardId) continue;
+        const fx = getLatestExchangeRate(
+          state.exchangeRates,
+          activeWorkspace.tipo_dolar_referencia,
+          fechaCompra
+        );
+        const origen = isShared ? "BOLSILLO_PERSONAL" : null;
+        const plan: InstallmentPlan = {
+          id: `plan-${crypto.randomUUID().slice(0, 8)}`,
+          workspace_id: activeWorkspace.id,
+          card_id: params.cardId,
+          paid_by_user_id: state.currentUser.id,
+          descripcion: line.descripcion,
+          monto_total: Number((line.monto * cantidadCuotas).toFixed(2)),
+          moneda: line.moneda,
+          cantidad_cuotas: cantidadCuotas,
+          fecha_compra: fechaCompra,
+          es_fijo: Boolean(line.es_fijo),
+          es_necesario: line.es_necesario,
+          category_id: line.category_id,
+          origen_fondos: origen,
+          modo_reintegro: isShared ? "DESDE_POZO" : "NO_APLICA",
+          estado_reintegro: isShared ? "PENDIENTE" : "NO_APLICA",
+        };
+        const generated = generateInstallments(plan, firstPeriod).map((inst) =>
+          inst.periodo_resumen < params.period
+            ? {
+                ...inst,
+                estado: "PAGADA" as const,
+                fx_rate_snapshot: fx,
+                paid_at: `${inst.periodo_resumen}-28T12:00:00Z`,
+              }
+            : inst
+        );
+        createdPlans.push(plan);
+        createdInsts.push(...generated);
+        importedCount += 1;
+      }
+
+      for (const line of txSpecs) {
         const fx = getLatestExchangeRate(
           state.exchangeRates,
           activeWorkspace.tipo_dolar_referencia,
           line.fecha
         );
-
-        if (
-          params.cardId &&
-          line.tipo === "EGRESO" &&
-          line.cantidadCuotas &&
-          line.cantidadCuotas > 1 &&
-          line.cuotaActual
-        ) {
-          const firstPeriod = addMonthsToPeriod(
-            params.period,
-            -(line.cuotaActual - 1)
-          );
-          const origen = isShared ? "BOLSILLO_PERSONAL" : null;
-          const plan: InstallmentPlan = {
-            id: `plan-${crypto.randomUUID().slice(0, 8)}`,
-            workspace_id: activeWorkspace.id,
-            card_id: params.cardId,
-            paid_by_user_id: state.currentUser.id,
-            descripcion: line.descripcion,
-            monto_total: Number((line.monto * line.cantidadCuotas).toFixed(2)),
-            moneda: line.moneda,
-            cantidad_cuotas: line.cantidadCuotas,
-            fecha_compra: line.fecha,
-            es_fijo: Boolean(line.es_fijo),
-            es_necesario: line.es_necesario,
-            category_id: line.category_id,
-            origen_fondos: origen,
-            modo_reintegro: isShared ? "DESDE_POZO" : "NO_APLICA",
-            estado_reintegro: isShared ? "PENDIENTE" : "NO_APLICA",
-          };
-          const generated = generateInstallments(plan, firstPeriod).map((inst) =>
-            inst.periodo_resumen < params.period
-              ? {
-                  ...inst,
-                  estado: "PAGADA" as const,
-                  fx_rate_snapshot: fx,
-                  paid_at: `${inst.periodo_resumen}-28T12:00:00Z`,
-                }
-              : inst
-          );
-          createdPlans.push(plan);
-          createdInsts.push(...generated);
-        } else {
-          const origen = isShared ? "BOLSILLO_PERSONAL" : null;
-          createdTxs.push({
-            id: `tx-${crypto.randomUUID().slice(0, 8)}`,
-            workspace_id: activeWorkspace.id,
-            created_by_user_id: state.currentUser.id,
-            paid_by_user_id: state.currentUser.id,
-            tipo: line.tipo,
-            descripcion: line.descripcion,
-            monto: line.monto,
-            moneda: line.moneda,
-            fx_rate_snapshot: fx,
-            es_fijo: line.es_fijo,
-            es_necesario: line.es_necesario,
-            category_id: line.category_id,
-            metodo_pago: line.metodo_pago,
-            fecha: line.fecha,
-            periodo_presupuestario: params.period,
-            estado: "CONFIRMADO",
-            origen_fondos: origen,
-            modo_reintegro:
-              isShared && line.tipo === "EGRESO" ? "DESDE_POZO" : "NO_APLICA",
-            estado_reintegro:
-              isShared && line.tipo === "EGRESO" ? "PENDIENTE" : "NO_APLICA",
-            linked_transaction_id: null,
-          });
-        }
+        const origen = isShared ? "BOLSILLO_PERSONAL" : null;
+        createdTxs.push({
+          id: `tx-${crypto.randomUUID().slice(0, 8)}`,
+          workspace_id: activeWorkspace.id,
+          created_by_user_id: state.currentUser.id,
+          paid_by_user_id: state.currentUser.id,
+          tipo: line.tipo,
+          descripcion: line.descripcion,
+          monto: line.monto,
+          moneda: line.moneda,
+          fx_rate_snapshot: fx,
+          es_fijo: line.es_fijo,
+          es_necesario: line.es_necesario,
+          category_id: line.category_id,
+          metodo_pago: line.metodo_pago,
+          fecha: line.fecha,
+          periodo_presupuestario: params.period,
+          estado: "CONFIRMADO",
+          origen_fondos: origen,
+          modo_reintegro:
+            isShared && line.tipo === "EGRESO" ? "DESDE_POZO" : "NO_APLICA",
+          estado_reintegro:
+            isShared && line.tipo === "EGRESO" ? "PENDIENTE" : "NO_APLICA",
+          linked_transaction_id: null,
+        });
         importedCount += 1;
       }
 
@@ -3461,6 +3478,8 @@ export function FinanceProvider({
     toggleTheme,
     activeNavTab,
     setActiveNavTab,
+    transactionsTipoFilter,
+    setTransactionsTipoFilter,
     transactionsQuadrantFilter,
     setTransactionsQuadrantFilter,
     transactionsCategoryFilter,

@@ -116,6 +116,83 @@ export function rebuildInstallmentsForPlanEdit(
   });
 }
 
+export interface CardStatementItem {
+  inst: Installment;
+  plan: InstallmentPlan;
+}
+
+export interface CardStatementGroupSummary {
+  items: CardStatementItem[];
+  totalArs: number;
+  totalUsd: number;
+}
+
+export interface CardStatementPeriodSummary {
+  items: CardStatementItem[];
+  cuotas: CardStatementGroupSummary;
+  onePay: CardStatementGroupSummary;
+  consumosArs: number;
+  consumosUsd: number;
+  impuestosArs: number;
+  totalArs: number;
+  totalUsd: number;
+  hasPending: boolean;
+}
+
+/**
+ * Resume un período de tarjeta separando consumos en cuotas (> 1) vs en 1 pago,
+ * sumando pesos con pesos y dólares con dólares sin convertir entre monedas.
+ */
+export function summarizeCardStatementPeriod(params: {
+  items: CardStatementItem[];
+  impuestosArs: number;
+}): CardStatementPeriodSummary {
+  const sorted = [...params.items].sort(
+    (a, b) =>
+      b.plan.fecha_compra.localeCompare(a.plan.fecha_compra) ||
+      a.plan.descripcion.localeCompare(b.plan.descripcion, "es")
+  );
+  const cuotaItems = sorted.filter(({ plan }) => plan.cantidad_cuotas > 1);
+  const onePayItems = sorted.filter(({ plan }) => plan.cantidad_cuotas <= 1);
+
+  const sumByCurrency = (list: CardStatementItem[]) => {
+    let ars = 0;
+    let usd = 0;
+    for (const { inst, plan } of list) {
+      if (plan.moneda === "USD") {
+        usd += inst.monto_cuota;
+      } else {
+        ars += inst.monto_cuota;
+      }
+    }
+    return {
+      totalArs: Number(ars.toFixed(2)),
+      totalUsd: Number(usd.toFixed(2)),
+    };
+  };
+
+  const cuotasSums = sumByCurrency(cuotaItems);
+  const onePaySums = sumByCurrency(onePayItems);
+  const consumosArs = Number((cuotasSums.totalArs + onePaySums.totalArs).toFixed(2));
+  const consumosUsd = Number((cuotasSums.totalUsd + onePaySums.totalUsd).toFixed(2));
+  const impuestosArs = Math.max(0, Number((params.impuestosArs || 0).toFixed(2)));
+  const totalArs = Number((consumosArs + impuestosArs).toFixed(2));
+  const totalUsd = consumosUsd;
+  const hasPending = sorted.some(({ inst }) => inst.estado === "PENDIENTE");
+
+  return {
+    items: sorted,
+    cuotas: { items: cuotaItems, ...cuotasSums },
+    onePay: { items: onePayItems, ...onePaySums },
+    consumosArs,
+    consumosUsd,
+    impuestosArs,
+    totalArs,
+    totalUsd,
+    hasPending,
+  };
+}
+
 export function getFutureCardCommitments(params: {
   plans: InstallmentPlan[];
   installments: Installment[];

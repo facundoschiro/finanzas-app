@@ -26,6 +26,7 @@ import {
   getFutureInstallmentReleases,
   rebuildInstallmentsForPlanEdit,
   suggestFirstStatementPeriod,
+  summarizeCardStatementPeriod,
 } from "../src/lib/finance/installments";
 import { calculateFutureCommitmentsWithFixed } from "../src/lib/finance/fixed-commitments";
 import {
@@ -57,6 +58,7 @@ import {
 import {
   buildSampleStatementForPeriod,
   parseAndReconcileStatement,
+  partitionStatementLinesForImport,
   reconcileParsedPdfEntries,
   reconcileTaxLines,
 } from "../src/lib/finance/statement-reconciler";
@@ -3462,4 +3464,179 @@ test("Filtro por tarjeta en Todos los tipos separa cada tarjeta y combina con ca
     visaSuper.map((r) => r.id),
     ["inst-visa-1pago"]
   );
+});
+
+test("Importador PDF/Excel vincula compras en 1 pago a la tarjeta destino, deja devoluciones como Ingreso y evita duplicados al re-importar", () => {
+  const wsId = "ws-reconcile-1pago";
+  const cardId = "card-visa-santander";
+
+  const lines = [
+    {
+      tipo: "EGRESO" as const,
+      descripcion: "YPF Combustible",
+      monto: 48200,
+      moneda: "ARS" as const,
+      es_fijo: false,
+      es_necesario: true,
+      category_id: "cat-transporte",
+      metodo_pago: "CREDITO" as const,
+      fecha: "2026-12-03",
+    },
+    {
+      tipo: "EGRESO" as const,
+      descripcion: "Cloud Workspace Intl",
+      monto: 11.59,
+      moneda: "USD" as const,
+      es_fijo: true,
+      es_necesario: true,
+      category_id: null,
+      metodo_pago: "CREDITO" as const,
+      fecha: "2026-12-04",
+    },
+    {
+      tipo: "EGRESO" as const,
+      descripcion: "Supermercado Central",
+      monto: 108524.91,
+      moneda: "ARS" as const,
+      es_fijo: false,
+      es_necesario: true,
+      category_id: "cat-super",
+      metodo_pago: "CREDITO" as const,
+      fecha: "2026-02-12",
+      cuotaActual: 11,
+      cantidadCuotas: 12,
+    },
+    {
+      tipo: "INGRESO" as const,
+      descripcion: "Devolucion Comercio",
+      monto: 19297,
+      moneda: "ARS" as const,
+      es_fijo: false,
+      es_necesario: true,
+      category_id: null,
+      metodo_pago: "CREDITO" as const,
+      fecha: "2026-12-05",
+    },
+  ];
+
+  // Con tarjeta destino: todos los EGRESO (1 pago + cuotas) van a planSpecs; INGRESO va a txSpecs
+  const withCard = partitionStatementLinesForImport({
+    lines,
+    cardId,
+    period: "2026-12",
+    fallbackDate: "2026-12-10",
+  });
+  assert.equal(withCard.planSpecs.length, 3);
+  assert.equal(withCard.txSpecs.length, 1);
+  assert.equal(withCard.txSpecs[0].descripcion, "Devolucion Comercio");
+  assert.equal(withCard.planSpecs[0].cantidadCuotas, 1);
+  assert.equal(withCard.planSpecs[0].firstPeriod, "2026-12");
+  assert.equal(withCard.planSpecs[1].cantidadCuotas, 1);
+  assert.equal(withCard.planSpecs[1].line.moneda, "USD");
+  assert.equal(withCard.planSpecs[2].cantidadCuotas, 12);
+  assert.equal(withCard.planSpecs[2].firstPeriod, "2026-02");
+
+  // Sin tarjeta destino (cuenta bancaria / sueltos): todo va a txSpecs
+  const withoutCard = partitionStatementLinesForImport({
+    lines,
+    cardId: null,
+    period: "2026-12",
+    fallbackDate: "2026-12-10",
+  });
+  assert.equal(withoutCard.planSpecs.length, 0);
+  assert.equal(withoutCard.txSpecs.length, 4);
+
+  // Simular planes + cuotas creadas y verificar que re-importar el Excel los detecta como MATCHED
+  const createdPlans = withCard.planSpecs.map((spec, i) => ({
+    id: `plan-imp-${i}`,
+    workspace_id: wsId,
+    card_id: cardId,
+    paid_by_user_id: "u1",
+    descripcion: spec.line.descripcion,
+    monto_total: Number((spec.line.monto * spec.cantidadCuotas).toFixed(2)),
+    moneda: spec.line.moneda,
+    cantidad_cuotas: spec.cantidadCuotas,
+    fecha_compra: spec.fechaCompra,
+    es_fijo: spec.line.es_fijo,
+    es_necesario: spec.line.es_necesario,
+    category_id: spec.line.category_id,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  }));
+  const createdInstallments = createdPlans.flatMap((plan, i) =>
+    generateInstallments(plan, withCard.planSpecs[i].firstPeriod)
+  );
+
+  const reimported = reconcileParsedPdfEntries({
+    parsed: {
+      accountHolder: null,
+      statementPeriod: "2026-12",
+      closingDate: null,
+      dueDate: null,
+      nextClosingDate: null,
+      nextDueDate: null,
+      declaredTotalArs: null,
+      declaredTotalUsd: null,
+      format: "SANTANDER_VISA_EXCEL",
+      formatLabel: "Excel Santander Visa",
+      entries: [
+        {
+          fecha: "2026-12-03",
+          descripcion: "YPF Combustible",
+          monto: 48200,
+          moneda: "ARS",
+          tipo: "EGRESO",
+          metodo_pago: "CREDITO",
+          entryKind: "MOVEMENT",
+        },
+        {
+          fecha: "2026-12-04",
+          descripcion: "Cloud Workspace Intl",
+          monto: 11.59,
+          moneda: "USD",
+          tipo: "EGRESO",
+          metodo_pago: "CREDITO",
+          entryKind: "MOVEMENT",
+        },
+      ],
+    },
+    workspaceId: wsId,
+    targetPeriod: "2026-12",
+    cardId,
+    existingTransactions: [],
+    existingPlans: createdPlans,
+    existingInstallments: createdInstallments,
+    categories: [],
+    rules: [],
+    currentFxRate: 1600,
+  });
+
+  assert.equal(reimported.length, 2);
+  assert.equal(reimported[0].status, "MATCHED");
+  assert.equal(reimported[1].status, "MATCHED");
+
+  // Además verificamos summarizeCardStatementPeriod separando ARS y USD sin mezclar monedas
+  const decItems = createdInstallments
+    .filter((inst) => inst.periodo_resumen === "2026-12")
+    .map((inst) => ({
+      inst,
+      plan: createdPlans.find((p) => p.id === inst.plan_id)!,
+    }));
+
+  const summary = summarizeCardStatementPeriod({
+    items: decItems,
+    impuestosArs: 12500,
+  });
+
+  assert.equal(summary.cuotas.items.length, 1);
+  assert.equal(summary.onePay.items.length, 2);
+  assert.equal(summary.cuotas.totalArs, 108524.91);
+  assert.equal(summary.cuotas.totalUsd, 0);
+  assert.equal(summary.onePay.totalArs, 48200);
+  assert.equal(summary.onePay.totalUsd, 11.59);
+  assert.equal(summary.consumosArs, 156724.91);
+  assert.equal(summary.totalArs, 169224.91);
+  assert.equal(summary.totalUsd, 11.59);
+  assert.equal(summary.hasPending, true);
 });
