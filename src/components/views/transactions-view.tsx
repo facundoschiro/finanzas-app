@@ -38,6 +38,8 @@ import { downloadTextFile } from "@/lib/finance/browser-download";
 import { generateTransactionsCsv } from "@/lib/finance/export-csv";
 import {
   filterAndSortMovementRows,
+  makeCardTipoFilter,
+  parseCardIdFromTipoFilter,
   type MovementSortOption,
   type MovementTipoFilter,
   type UnifiedMovementRow,
@@ -255,8 +257,25 @@ export function TransactionsView() {
   } | null>(null);
   const [deletingItem, setDeletingItem] = useState(false);
 
+  const wsCards = useMemo(
+    () =>
+      state.creditCards
+        .filter((c) => c.workspace_id === activeWorkspace.id)
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, "es")),
+    [state.creditCards, activeWorkspace.id]
+  );
+
+  const selectedCardIdInFilter = parseCardIdFromTipoFilter(tipoFilter);
+  const effectiveTipoFilter: MovementTipoFilter =
+    selectedCardIdInFilter !== null &&
+    !wsCards.some((c) => c.id === selectedCardIdInFilter)
+      ? "ALL"
+      : tipoFilter === "TARJETAS_ALL" && wsCards.length === 0
+        ? "ALL"
+        : tipoFilter;
+
   const activeFilterCount =
-    (tipoFilter !== "ALL" ? 1 : 0) +
+    (effectiveTipoFilter !== "ALL" ? 1 : 0) +
     (categoryFilter !== "ALL" ? 1 : 0) +
     (quadrant !== "ALL" ? 1 : 0) +
     (currencyFilter !== "ALL" ? 1 : 0) +
@@ -267,6 +286,12 @@ export function TransactionsView() {
     setIncludeCardItemsOnClear(false);
     setMobileActionsOpen(false);
   }, [selectedPeriod, activeWorkspace.id]);
+
+  useEffect(() => {
+    if (effectiveTipoFilter !== tipoFilter) {
+      setTipoFilter("ALL");
+    }
+  }, [effectiveTipoFilter, tipoFilter]);
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
@@ -408,7 +433,7 @@ export function TransactionsView() {
       filterAndSortMovementRows({
         rows: allMonthRows,
         search,
-        tipoFilter,
+        tipoFilter: effectiveTipoFilter,
         quadrant,
         categoryFilter,
         currencyFilter,
@@ -418,7 +443,7 @@ export function TransactionsView() {
     [
       allMonthRows,
       search,
-      tipoFilter,
+      effectiveTipoFilter,
       quadrant,
       categoryFilter,
       currencyFilter,
@@ -878,18 +903,33 @@ export function TransactionsView() {
               } grid-cols-2 gap-2 sm:contents`}
             >
               <select
-                value={tipoFilter}
-                aria-label="Filtrar por tipo de movimiento"
+                value={effectiveTipoFilter}
+                aria-label="Filtrar por tipo de movimiento o tarjeta"
                 onChange={(e) =>
                   setTipoFilter(e.target.value as MovementTipoFilter)
                 }
                 className="rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs font-semibold text-[#111318] lg:order-2 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
               >
                 <option value="ALL">Todos los tipos</option>
-                <option value="CUOTAS">Solo Cuotas</option>
-                <option value="INGRESO">Solo Ingresos</option>
-                <option value="EGRESO">Solo Gastos (Egresos)</option>
-                <option value="AHORRO">Solo Ahorro / Inversión</option>
+                <optgroup label="Por tipo">
+                  <option value="CUOTAS">Solo Cuotas</option>
+                  <option value="INGRESO">Solo Ingresos</option>
+                  <option value="EGRESO">Solo Gastos (Egresos)</option>
+                  <option value="AHORRO">Solo Ahorro / Inversión</option>
+                </optgroup>
+                {wsCards.length > 0 && (
+                  <optgroup label="Por tarjeta">
+                    <option value="TARJETAS_ALL">Todas las tarjetas</option>
+                    {wsCards.map((card) => (
+                      <option
+                        key={card.id}
+                        value={makeCardTipoFilter(card.id)}
+                      >
+                        {card.nombre}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
 
               <select

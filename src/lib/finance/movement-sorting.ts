@@ -7,7 +7,38 @@ import type {
   TransactionType,
 } from "@/types/finance";
 
-export type MovementTipoFilter = "ALL" | TransactionType | "CUOTAS";
+export type MovementTipoFilter =
+  | "ALL"
+  | TransactionType
+  | "CUOTAS"
+  | "TARJETAS_ALL"
+  | `CARD:${string}`;
+
+export const CARD_FILTER_PREFIX = "CARD:" as const;
+
+export function makeCardTipoFilter(cardId: string): MovementTipoFilter {
+  return `${CARD_FILTER_PREFIX}${cardId}`;
+}
+
+export function parseCardIdFromTipoFilter(
+  filter: MovementTipoFilter
+): string | null {
+  return filter.startsWith(CARD_FILTER_PREFIX)
+    ? filter.slice(CARD_FILTER_PREFIX.length)
+    : null;
+}
+
+/** Determina si la fila corresponde a un movimiento de tarjeta de crédito (compra, cuota o impuestos del resumen). */
+export function isCardMovementRow(row: UnifiedMovementRow): boolean {
+  return row.kind === "INSTALLMENT" || row.kind === "CARD_TAX";
+}
+
+/** Devuelve el card_id asociado a la fila si corresponde a una tarjeta de crédito, o null en caso contrario. */
+export function getMovementRowCardId(row: UnifiedMovementRow): string | null {
+  if (row.kind === "INSTALLMENT") return row.plan.card_id;
+  if (row.kind === "CARD_TAX") return row.ov.card_id;
+  return null;
+}
 
 export type MovementSortOption =
   | "DATE_DESC"
@@ -126,8 +157,13 @@ export function filterAndSortMovementRows(params: {
 
     if (searchNorm && !meta.searchText.includes(searchNorm)) return false;
 
+    const selectedCardId = parseCardIdFromTipoFilter(tipoFilter);
     if (tipoFilter === "CUOTAS") {
       if (!isMultiInstallmentRow(row)) return false;
+    } else if (tipoFilter === "TARJETAS_ALL") {
+      if (!isCardMovementRow(row)) return false;
+    } else if (selectedCardId !== null) {
+      if (getMovementRowCardId(row) !== selectedCardId) return false;
     } else if (tipoFilter !== "ALL" && meta.tipo !== tipoFilter) {
       return false;
     }

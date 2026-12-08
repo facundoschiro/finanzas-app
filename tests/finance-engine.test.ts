@@ -40,6 +40,8 @@ import {
 } from "../src/lib/supabase/mfa";
 import {
   filterAndSortMovementRows,
+  makeCardTipoFilter,
+  parseCardIdFromTipoFilter,
   type UnifiedMovementRow,
 } from "../src/lib/finance/movement-sorting";
 import { parsePdfStatementText } from "../src/lib/finance/pdf-statement-parser";
@@ -3225,4 +3227,239 @@ test("Ingreso base en + Fijos toma solo Sueldo y Honorarios e ignora transferenc
   const salaryDeposit = reconciled.find((l) => l.descripcion.includes("sueldo"));
   assert.equal(friendTransfer?.category_id, null);
   assert.equal(salaryDeposit?.category_id, "cat-sueldo-uuid");
+});
+
+test("Filtro por tarjeta en Todos los tipos separa cada tarjeta y combina con categoría, moneda y orden", () => {
+  const wsId = "ws-cards-filter";
+  const visaId = "card-visa-santander";
+  const mpCardId = "card-mercado-pago";
+
+  assert.equal(makeCardTipoFilter(visaId), `CARD:${visaId}`);
+  assert.equal(parseCardIdFromTipoFilter(`CARD:${visaId}`), visaId);
+  assert.equal(parseCardIdFromTipoFilter("TARJETAS_ALL"), null);
+  assert.equal(parseCardIdFromTipoFilter("ALL"), null);
+
+  const rows: UnifiedMovementRow[] = [
+    {
+      kind: "TRANSACTION",
+      id: "tx-mp-wallet",
+      sortDate: "2026-12-05",
+      tx: {
+        id: "tx-mp-wallet",
+        workspace_id: wsId,
+        created_by_user_id: "u1",
+        paid_by_user_id: "u1",
+        tipo: "EGRESO",
+        descripcion: "Pago QR Mercado Pago",
+        monto: 15000,
+        moneda: "ARS",
+        fx_rate_snapshot: 1600,
+        es_fijo: false,
+        es_necesario: true,
+        category_id: "cat-super",
+        metodo_pago: "MERCADO_PAGO",
+        fecha: "2026-12-05",
+        periodo_presupuestario: "2026-12",
+        estado: "CONFIRMADO",
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+        linked_transaction_id: null,
+      },
+    },
+    {
+      kind: "INSTALLMENT",
+      id: "inst-visa-1pago",
+      sortDate: "2026-12-04",
+      cardName: "Visa Santander",
+      plan: {
+        id: "plan-visa-1",
+        workspace_id: wsId,
+        card_id: visaId,
+        paid_by_user_id: "u1",
+        descripcion: "Supermercado Visa",
+        monto_total: 80000,
+        moneda: "ARS",
+        cantidad_cuotas: 1,
+        fecha_compra: "2026-12-04",
+        es_fijo: true,
+        es_necesario: true,
+        category_id: "cat-super",
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+      },
+      inst: {
+        id: "i-visa-1",
+        plan_id: "plan-visa-1",
+        numero_cuota: 1,
+        monto_cuota: 80000,
+        periodo_resumen: "2026-12",
+        estado: "PENDIENTE",
+        paid_at: null,
+        fx_rate_snapshot: 1600,
+      },
+    },
+    {
+      kind: "INSTALLMENT",
+      id: "inst-visa-cuota",
+      sortDate: "2026-11-10",
+      cardName: "Visa Santander",
+      plan: {
+        id: "plan-visa-2",
+        workspace_id: wsId,
+        card_id: visaId,
+        paid_by_user_id: "u1",
+        descripcion: "Notebook USD",
+        monto_total: 300,
+        moneda: "USD",
+        cantidad_cuotas: 3,
+        fecha_compra: "2026-11-10",
+        es_fijo: false,
+        es_necesario: true,
+        category_id: "cat-tech",
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+      },
+      inst: {
+        id: "i-visa-2",
+        plan_id: "plan-visa-2",
+        numero_cuota: 2,
+        monto_cuota: 100,
+        periodo_resumen: "2026-12",
+        estado: "PENDIENTE",
+        paid_at: null,
+        fx_rate_snapshot: 1600,
+      },
+    },
+    {
+      kind: "CARD_TAX",
+      id: "tax-visa",
+      sortDate: "2026-12-10",
+      cardName: "Visa Santander",
+      ov: {
+        id: "ov-visa",
+        workspace_id: wsId,
+        card_id: visaId,
+        periodo: "2026-12",
+        fecha_cierre_real: "2026-11-28",
+        fecha_vencimiento_real: "2026-12-10",
+        impuestos_resumen_ars: 12000,
+      },
+    },
+    {
+      kind: "INSTALLMENT",
+      id: "inst-mp-card",
+      sortDate: "2026-12-03",
+      cardName: "Tarjeta Mercado Pago",
+      plan: {
+        id: "plan-mp-1",
+        workspace_id: wsId,
+        card_id: mpCardId,
+        paid_by_user_id: "u1",
+        descripcion: "Farmacia MP",
+        monto_total: 25000,
+        moneda: "ARS",
+        cantidad_cuotas: 1,
+        fecha_compra: "2026-12-03",
+        es_fijo: false,
+        es_necesario: true,
+        category_id: "cat-salud",
+        origen_fondos: null,
+        modo_reintegro: "NO_APLICA",
+        estado_reintegro: "NO_APLICA",
+      },
+      inst: {
+        id: "i-mp-1",
+        plan_id: "plan-mp-1",
+        numero_cuota: 1,
+        monto_cuota: 25000,
+        periodo_resumen: "2026-12",
+        estado: "PENDIENTE",
+        paid_at: null,
+        fx_rate_snapshot: 1600,
+      },
+    },
+  ];
+
+  // 1. Todas las tarjetas excluye la transacción de cuenta/billetera Mercado Pago
+  const allCards = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: "TARJETAS_ALL",
+    quadrant: "ALL",
+    categoryFilter: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "DATE_DESC",
+    currentFxRate: 1600,
+  });
+  assert.deepEqual(
+    allCards.map((r) => r.id),
+    ["tax-visa", "inst-visa-1pago", "inst-mp-card", "inst-visa-cuota"]
+  );
+
+  // 2. Solo Visa Santander incluye 1 pago, cuotas e impuestos de Visa (no MP)
+  const visaOnly = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: makeCardTipoFilter(visaId),
+    quadrant: "ALL",
+    categoryFilter: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "INSTALLMENTS_FIRST",
+    currentFxRate: 1600,
+  });
+  assert.deepEqual(
+    visaOnly.map((r) => r.id),
+    ["inst-visa-cuota", "tax-visa", "inst-visa-1pago"]
+  );
+
+  // 3. Tarjeta Mercado Pago trae solo la tarjeta de crédito MP (no el pago QR de billetera)
+  const mpCardOnly = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: makeCardTipoFilter(mpCardId),
+    quadrant: "ALL",
+    categoryFilter: "ALL",
+    currencyFilter: "ALL",
+    sortBy: "DATE_DESC",
+    currentFxRate: 1600,
+  });
+  assert.deepEqual(
+    mpCardOnly.map((r) => r.id),
+    ["inst-mp-card"]
+  );
+
+  // 4. Combinación Visa Santander + USD
+  const visaUsd = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: makeCardTipoFilter(visaId),
+    quadrant: "ALL",
+    categoryFilter: "ALL",
+    currencyFilter: "USD",
+    sortBy: "DATE_DESC",
+    currentFxRate: 1600,
+  });
+  assert.deepEqual(
+    visaUsd.map((r) => r.id),
+    ["inst-visa-cuota"]
+  );
+
+  // 5. Combinación Visa Santander + Categoría Supermercado
+  const visaSuper = filterAndSortMovementRows({
+    rows,
+    search: "",
+    tipoFilter: makeCardTipoFilter(visaId),
+    quadrant: "ALL",
+    categoryFilter: "cat-super",
+    currencyFilter: "ALL",
+    sortBy: "DATE_DESC",
+    currentFxRate: 1600,
+  });
+  assert.deepEqual(
+    visaSuper.map((r) => r.id),
+    ["inst-visa-1pago"]
+  );
 });
