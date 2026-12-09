@@ -5,15 +5,19 @@ import {
 } from "@/lib/finance/exchange-rate";
 import { DEFAULT_INVESTMENT_SETTINGS } from "@/lib/investments/catalog";
 import { resolveQuotesForAssets } from "@/lib/investments/market-quotes";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isMfaChallengeRequired } from "@/lib/supabase/mfa";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getTodayIso } from "@/lib/utils";
 import type { ExchangeRate, Profile } from "@/types/finance";
 import type {
   HydratedInvestmentsData,
   InvestmentAsset,
   InvestmentSettings,
   InvestmentTransaction,
+  RetirementScenario,
+  RetirementWindowMonths,
 } from "@/types/investments";
 
 function normalizeAssetRow(row: Record<string, unknown>): InvestmentAsset {
@@ -119,6 +123,31 @@ function normalizeSettingsRow(
   };
 }
 
+function normalizeRetirementScenarioRow(
+  row: Record<string, unknown>
+): RetirementScenario {
+  const rawWindow = Number(row.ventana_finanzas_meses);
+  const ventana: RetirementWindowMonths =
+    rawWindow === 3 || rawWindow === 12 ? rawWindow : 6;
+  return {
+    id: String(row.id),
+    user_id: row.user_id ? String(row.user_id) : undefined,
+    nombre: String(row.nombre ?? "Plan de retiro"),
+    capital_inicial_usd: Number(row.capital_inicial_usd) || 0,
+    aporte_mensual_usd: Number(row.aporte_mensual_usd) || 0,
+    tasa_real_anual_pct: Number(row.tasa_real_anual_pct) || 7,
+    anios: Math.max(1, Math.round(Number(row.anios) || 20)),
+    gasto_mensual_objetivo_usd: Number(row.gasto_mensual_objetivo_usd) || 1500,
+    swr_pct: Number(row.swr_pct) || 4,
+    capitalizacion: row.capitalizacion === "ANUAL" ? "ANUAL" : "MENSUAL",
+    usar_datos_finanzas: Boolean(row.usar_datos_finanzas),
+    ventana_finanzas_meses: ventana,
+    es_principal: Boolean(row.es_principal),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
 export function buildEmptyInvestmentsSnapshot(): HydratedInvestmentsData {
   return {
     mode: "demo",
@@ -131,6 +160,7 @@ export function buildEmptyInvestmentsSnapshot(): HydratedInvestmentsData {
     settings: { ...DEFAULT_INVESTMENT_SETTINGS },
     assets: [],
     transactions: [],
+    retirementScenarios: [],
     exchangeRates: [],
     initialQuotes: {},
   };
@@ -171,6 +201,7 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     { data: settingsData },
     { data: assetsData },
     { data: txData },
+    { data: scenariosData },
     { data: ratesData },
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
@@ -191,6 +222,12 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
       .select("*")
       .eq("user_id", user.id)
       .order("fecha", { ascending: false })
+      .order("created_at", { ascending: false })
+      .then((res) => (res.error ? { data: [] } : res)),
+    supabase
+      .from("inv_retirement_scenarios")
+      .select("*")
+      .eq("user_id", user.id)
       .order("created_at", { ascending: false })
       .then((res) => (res.error ? { data: [] } : res)),
     supabase
@@ -222,14 +259,29 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     venta: Number(r.venta) || 0,
   }));
 
-  // Asegurar presencia de CCL si la tabla aún no corrió cron hoy
-  const hasCcl = exchangeRates.some((r) => r.tipo === "CCL");
-  if (exchangeRates.length === 0 || !hasCcl) {
+  // Asegurar presencia de MEP y CCL del día si aún no corrió cron hoy
+  const today = getTodayIso();
+  const hasTodayMep = exchangeRates.some(
+    (r) => r.tipo === "MEP" && r.fecha === today
+  );
+  const hasTodayCcl = exchangeRates.some(
+    (r) => r.tipo === "CCL" && r.fecha === today
+  );
+  if (exchangeRates.length === 0 || !hasTodayMep || !hasTodayCcl) {
     try {
       const liveRates = await fetchDolarApiRates();
       if (liveRates.length > 0) {
-        const merged = [...liveRates, ...exchangeRates];
-        exchangeRates = merged;
+        exchangeRates = [...liveRates, ...exchangeRates];
+        const admin = createAdminClient();
+        if (admin) {
+          void admin
+            .from("exchange_rates")
+            .upsert(liveRates, { onConflict: "fecha,tipo" });
+        } else {
+          void supabase.rpc("upsert_daily_exchange_rates", {
+            p_rates: liveRates,
+          });
+        }
       }
     } catch {
       // Fallback al mapa estático
@@ -242,6 +294,9 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
   const transactions = ((txData ?? []) as Array<Record<string, unknown>>).map(
     normalizeTransactionRow
   );
+  const retirementScenarios = (
+    (scenariosData ?? []) as Array<Record<string, unknown>>
+  ).map(normalizeRetirementScenarioRow);
   const settings = normalizeSettingsRow(
     settingsData as Record<string, unknown> | null,
     user.id
@@ -272,6 +327,7 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     settings,
     assets,
     transactions,
+    retirementScenarios,
     exchangeRates,
     initialQuotes,
   };

@@ -107,6 +107,7 @@ export interface MarketQuote {
   askUsd: number | null;
   changePct: number | null;
   volume: number | null;
+  volumeUsd?: number | null;
   source: MarketQuoteSource;
   isSynthetic: boolean;
   updatedAt: string;
@@ -218,12 +219,150 @@ export interface CatalogAssetSeed {
   sector?: string | null;
 }
 
+export type ArbitrageSide = "COMPRA" | "VENTA";
+export type ArbitrageInputMode = "MONTO_ARS" | "MONTO_USD" | "CANTIDAD";
+export type ArbitrageFundingSource = "AMBAS" | "SOLO_ARS" | "SOLO_USD";
+
+export interface ArbitrageInput {
+  ticker: string;
+  tickerUsd: string;
+  assetClass: "CEDEAR" | "ETF" | "BONO" | "ON";
+  side: ArbitrageSide;
+  quoteUnitDivisor: number;
+  ratioCedear: number | null;
+  priceArs: number;
+  priceUsd: number;
+  bidArs?: number | null;
+  askArs?: number | null;
+  bidUsd?: number | null;
+  askUsd?: number | null;
+  volumeArs?: number | null;
+  volumeUsd?: number | null;
+  mepRate: number;
+  cclRate: number;
+  usaPriceUsd?: number | null;
+  feePct: number;
+  includeMepConversionFee: boolean;
+  /** Moneda disponible (en COMPRA) o deseada (en VENTA). Si se pasa, prevalece sobre includeMepConversionFee. */
+  fundingSource?: ArbitrageFundingSource;
+  inputMode: ArbitrageInputMode;
+  amount: number;
+}
+
+export interface ArbitrageResult {
+  valid: boolean;
+  winner: "ARS" | "USD" | "EMPATE";
+  fundingSource: ArbitrageFundingSource;
+  requiresCurrencyConversion: boolean;
+  mepConversionFeePct: number;
+  quantity: number;
+  quoteUnitDivisor: number;
+  netArsPerQuote: number;
+  netUsdPerQuote: number;
+  arsRouteUsdPerQuote: number;
+  usdRouteUsdPerQuote: number;
+  impliedFx: number;
+  mepBreakevenDiffPct: number;
+  savingsPct: number;
+  savingsUsd: number;
+  savingsArs: number;
+  totalArsRouteUsd: number;
+  totalUsdRouteUsd: number;
+  totalArsRouteArs: number;
+  totalUsdRouteArs: number;
+  spreadArsPct: number | null;
+  spreadUsdPct: number | null;
+  cclMepRatio: number | null;
+  usaParityUsd: number | null;
+  theoreticalArsPrice: number | null;
+  theoreticalUsdPrice: number | null;
+  impliedUsaFromArs: number | null;
+  impliedUsaFromUsd: number | null;
+  impliedCclVsUsa: number | null;
+  liquidityWarnings: string[];
+}
+
+export type RetirementWindowMonths = 3 | 6 | 12;
+export type RetirementCompounding = "MENSUAL" | "ANUAL";
+
+export interface RetirementScenario {
+  id: string;
+  user_id?: string;
+  nombre: string;
+  capital_inicial_usd: number;
+  aporte_mensual_usd: number;
+  tasa_real_anual_pct: number;
+  anios: number;
+  gasto_mensual_objetivo_usd: number;
+  swr_pct: number;
+  capitalizacion: RetirementCompounding;
+  usar_datos_finanzas: boolean;
+  ventana_finanzas_meses: RetirementWindowMonths;
+  es_principal: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface RetirementInput {
+  capitalInicialUsd: number;
+  aporteMensualUsd: number;
+  tasaRealAnualPct: number;
+  anios: number;
+  gastoMensualObjetivoUsd: number;
+  swrPct: number;
+  capitalizacion?: RetirementCompounding;
+}
+
+export interface RetirementYearPoint {
+  year: number;
+  capitalAportadoUsd: number;
+  interesCompuestoUsd: number;
+  saldoTotalUsd: number;
+  rentaMensualEstimadaUsd: number;
+  objetivoAlcanzado: boolean;
+}
+
+export interface RetirementSensitivityRow {
+  label: "Conservador" | "Base" | "Optimista";
+  tasaRealAnualPct: number;
+  capitalFinalUsd: number;
+  rentaMensualFinalUsd: number;
+  yearsToGoal: number | null;
+}
+
+export interface RetirementResult {
+  capitalFinalUsd: number;
+  totalAportadoUsd: number;
+  totalInteresUsd: number;
+  pctInteresSobreFinal: number;
+  capitalObjetivoUsd: number;
+  rentaMensualFinalUsd: number;
+  coveragePct: number;
+  yearsToGoal: number | null;
+  reachesGoalInHorizon: boolean;
+  points: RetirementYearPoint[];
+  sensitivity: RetirementSensitivityRow[];
+}
+
+export interface PersonalFinanceBridgeMetrics {
+  windowMonths: RetirementWindowMonths;
+  startPeriod: string;
+  endPeriod: string;
+  monthsWithData: number;
+  avgMonthlyIncomeUsd: number;
+  avgMonthlyExpenseUsd: number;
+  avgMonthlySavingsUsd: number;
+  savingsRatePct: number;
+  workspaceName: string;
+}
+
 export interface HydratedInvestmentsData {
   mode: "supabase" | "demo";
   currentUser: Profile | null;
   settings: InvestmentSettings;
   assets: InvestmentAsset[];
   transactions: InvestmentTransaction[];
+  retirementScenarios: RetirementScenario[];
   exchangeRates: ExchangeRate[];
   initialQuotes: Record<string, MarketQuote>;
 }

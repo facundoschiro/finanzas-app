@@ -581,6 +581,7 @@ export async function resolveQuotesForAssets(params: {
           askUsd: rowUsd?.px_ask ?? null,
           changePct: rowArs?.pct_change ?? null,
           volume: rowArs?.v ?? null,
+          volumeUsd: rowUsd?.v ?? null,
           source: "DATA912",
           isSynthetic: false,
           updatedAt: nowIso,
@@ -667,6 +668,7 @@ export async function resolveQuotesForAssets(params: {
           askUsd: rowUsd?.px_ask ?? null,
           changePct: primaryRow?.pct_change ?? null,
           volume: primaryRow?.v ?? null,
+          volumeUsd: rowUsd?.v ?? null,
           source: "DATA912",
           isSynthetic: false,
           updatedAt: nowIso,
@@ -697,6 +699,7 @@ export async function resolveQuotesForAssets(params: {
           askUsd: rowUsd?.px_ask ?? null,
           changePct: primaryRow?.pct_change ?? null,
           volume: primaryRow?.v ?? null,
+          volumeUsd: rowUsd?.v ?? null,
           source: "DATA912",
           isSynthetic: false,
           updatedAt: nowIso,
@@ -792,4 +795,35 @@ export async function resolveQuotesForAssets(params: {
   }
 
   return { quotes, fetchedAt: nowIso };
+}
+
+export async function resolveArbitrageSnapshot(params: {
+  asset: InvestmentAsset;
+  ratesMap: Record<ExchangeRateType, number>;
+  forceRefresh?: boolean;
+}): Promise<{
+  quote: MarketQuote | null;
+  usaPriceUsd: number | null;
+  fetchedAt: string;
+}> {
+  const { asset, ratesMap, forceRefresh = false } = params;
+  const usaSymbol =
+    asset.asset_class === "CEDEAR" || asset.asset_class === "ETF"
+      ? (asset.ticker_usa || asset.ticker).trim()
+      : null;
+
+  const [resolved, yahooQuote] = await Promise.all([
+    resolveQuotesForAssets({
+      assets: [asset],
+      ratesMap,
+      forceRefresh,
+    }),
+    usaSymbol ? fetchYahooQuote(usaSymbol, forceRefresh) : Promise.resolve(null),
+  ]);
+
+  return {
+    quote: resolved.quotes[asset.id] ?? null,
+    usaPriceUsd: yahooQuote && yahooQuote.price > 0 ? yahooQuote.price : null,
+    fetchedAt: resolved.fetchedAt,
+  };
 }

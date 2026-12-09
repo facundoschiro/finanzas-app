@@ -6,9 +6,11 @@ import {
   getLatestRatesMap,
 } from "@/lib/finance/exchange-rate";
 import { resolveQuotesForAssets } from "@/lib/investments/market-quotes";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isMfaChallengeRequired } from "@/lib/supabase/mfa";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getTodayIso } from "@/lib/utils";
 import type { ExchangeRate } from "@/types/finance";
 import type { InvestmentAsset } from "@/types/investments";
 
@@ -90,6 +92,8 @@ async function getCurrentRatesMap(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>> | null
 ) {
   let rates: ExchangeRate[] = [];
+  const today = getTodayIso();
+
   if (supabase) {
     const { data } = await supabase
       .from("exchange_rates")
@@ -101,9 +105,25 @@ async function getCurrentRatesMap(
     }
   }
 
-  if (rates.length === 0) {
+  const hasTodayMep = rates.some((r) => r.tipo === "MEP" && r.fecha === today);
+  const hasTodayCcl = rates.some((r) => r.tipo === "CCL" && r.fecha === today);
+
+  if (rates.length === 0 || !hasTodayMep || !hasTodayCcl) {
     try {
-      rates = await fetchDolarApiRates();
+      const liveRates = await fetchDolarApiRates();
+      if (liveRates.length > 0) {
+        rates = [...liveRates, ...rates];
+        const admin = createAdminClient();
+        if (admin) {
+          void admin
+            .from("exchange_rates")
+            .upsert(liveRates, { onConflict: "fecha,tipo" });
+        } else if (supabase) {
+          void supabase.rpc("upsert_daily_exchange_rates", {
+            p_rates: liveRates,
+          });
+        }
+      }
     } catch {
       // Fallback
     }

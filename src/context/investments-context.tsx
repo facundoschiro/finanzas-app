@@ -13,10 +13,12 @@ import {
   createInvestmentTransactionAction,
   deleteInvestmentAssetAction,
   deleteInvestmentTransactionAction,
+  deleteRetirementScenarioAction,
   updateAssetManualPriceAction,
   updateInvestmentTransactionAction,
   upsertInvestmentAssetAction,
   upsertInvestmentSettingsAction,
+  upsertRetirementScenarioAction,
 } from "@/actions/investments-actions";
 import {
   DEFAULT_FALLBACK_RATES,
@@ -41,6 +43,9 @@ import type {
   InvestmentTransactionType,
   MarketQuote,
   PortfolioSummary,
+  RetirementCompounding,
+  RetirementScenario,
+  RetirementWindowMonths,
   ValuationProfile,
 } from "@/types/investments";
 
@@ -91,6 +96,21 @@ export interface CreateTransactionInput {
   notas?: string | null;
 }
 
+export interface SaveRetirementScenarioInput {
+  id?: string;
+  nombre: string;
+  capital_inicial_usd: number;
+  aporte_mensual_usd: number;
+  tasa_real_anual_pct: number;
+  anios: number;
+  gasto_mensual_objetivo_usd: number;
+  swr_pct: number;
+  capitalizacion: RetirementCompounding;
+  usar_datos_finanzas: boolean;
+  ventana_finanzas_meses: RetirementWindowMonths;
+  es_principal?: boolean;
+}
+
 interface ToastState {
   message: string;
   kind: "success" | "error";
@@ -102,6 +122,7 @@ interface InvestmentsContextValue {
   settings: InvestmentSettings;
   assets: InvestmentAsset[];
   transactions: InvestmentTransaction[];
+  retirementScenarios: RetirementScenario[];
   exchangeRates: ExchangeRate[];
   latestRatesMap: Record<ExchangeRateType, number>;
   displayCurrency: Currency;
@@ -138,6 +159,10 @@ interface InvestmentsContextValue {
     input: Omit<CreateTransactionInput, "new_asset">
   ) => Promise<boolean>;
   deleteTransaction: (txId: string) => Promise<boolean>;
+  saveRetirementScenario: (
+    input: SaveRetirementScenarioInput
+  ) => Promise<RetirementScenario | null>;
+  deleteRetirementScenario: (scenarioId: string) => Promise<boolean>;
   signOutAccount: () => Promise<void>;
 }
 
@@ -159,6 +184,9 @@ export function InvestmentsProvider({
   const [transactions, setTransactions] = useState<InvestmentTransaction[]>(
     initialData.transactions
   );
+  const [retirementScenarios, setRetirementScenarios] = useState<
+    RetirementScenario[]
+  >(initialData.retirementScenarios ?? []);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>(
     initialData.exchangeRates
   );
@@ -239,6 +267,7 @@ export function InvestmentsProvider({
         settings: InvestmentSettings;
         assets: InvestmentAsset[];
         transactions: InvestmentTransaction[];
+        retirementScenarios: RetirementScenario[];
       }>;
       if (parsed.settings) {
         setSettings({ ...DEFAULT_INVESTMENT_SETTINGS, ...parsed.settings });
@@ -247,6 +276,8 @@ export function InvestmentsProvider({
       if (Array.isArray(parsed.assets)) setAssets(parsed.assets);
       if (Array.isArray(parsed.transactions))
         setTransactions(parsed.transactions);
+      if (Array.isArray(parsed.retirementScenarios))
+        setRetirementScenarios(parsed.retirementScenarios);
     } catch {
       // Ignore corrupt local state
     }
@@ -256,7 +287,8 @@ export function InvestmentsProvider({
     (
       nextSettings: InvestmentSettings,
       nextAssets: InvestmentAsset[],
-      nextTransactions: InvestmentTransaction[]
+      nextTransactions: InvestmentTransaction[],
+      nextScenarios?: RetirementScenario[]
     ) => {
       if (mode !== "demo") return;
       try {
@@ -266,13 +298,14 @@ export function InvestmentsProvider({
             settings: nextSettings,
             assets: nextAssets,
             transactions: nextTransactions,
+            retirementScenarios: nextScenarios ?? retirementScenarios,
           })
         );
       } catch {
         // Ignore storage quota errors
       }
     },
-    [mode]
+    [mode, retirementScenarios]
   );
 
   const latestRatesMap = useMemo(() => {
@@ -743,6 +776,98 @@ export function InvestmentsProvider({
     [mode, transactions, settings, assets, persistLocalDemo, showToast]
   );
 
+  const saveRetirementScenario = useCallback(
+    async (input: SaveRetirementScenarioInput) => {
+      if (mode === "demo") {
+        const now = new Date().toISOString();
+        const saved: RetirementScenario = {
+          id: input.id ?? `ret-${crypto.randomUUID()}`,
+          user_id: currentUser?.id ?? "local-user",
+          nombre: input.nombre.trim(),
+          capital_inicial_usd: input.capital_inicial_usd,
+          aporte_mensual_usd: input.aporte_mensual_usd,
+          tasa_real_anual_pct: input.tasa_real_anual_pct,
+          anios: input.anios,
+          gasto_mensual_objetivo_usd: input.gasto_mensual_objetivo_usd,
+          swr_pct: input.swr_pct,
+          capitalizacion: input.capitalizacion,
+          usar_datos_finanzas: input.usar_datos_finanzas,
+          ventana_finanzas_meses: input.ventana_finanzas_meses,
+          es_principal: Boolean(input.es_principal),
+          created_at: now,
+          updated_at: now,
+        };
+        const exists = retirementScenarios.some((s) => s.id === saved.id);
+        const next = exists
+          ? retirementScenarios.map((s) => (s.id === saved.id ? saved : s))
+          : [saved, ...retirementScenarios];
+        setRetirementScenarios(next);
+        persistLocalDemo(settings, assets, transactions, next);
+        showToast("Escenario de retiro guardado.");
+        return saved;
+      }
+
+      const res = await upsertRetirementScenarioAction({
+        ...input,
+        es_principal: Boolean(input.es_principal),
+      });
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return null;
+      }
+
+      setRetirementScenarios((prev) => {
+        const exists = prev.some((s) => s.id === res.scenario.id);
+        return exists
+          ? prev.map((s) => (s.id === res.scenario.id ? res.scenario : s))
+          : [res.scenario, ...prev];
+      });
+      showToast("Escenario de retiro guardado.");
+      return res.scenario;
+    },
+    [
+      mode,
+      currentUser?.id,
+      retirementScenarios,
+      settings,
+      assets,
+      transactions,
+      persistLocalDemo,
+      showToast,
+    ]
+  );
+
+  const deleteRetirementScenario = useCallback(
+    async (scenarioId: string) => {
+      if (mode === "demo") {
+        const next = retirementScenarios.filter((s) => s.id !== scenarioId);
+        setRetirementScenarios(next);
+        persistLocalDemo(settings, assets, transactions, next);
+        showToast("Escenario eliminado.");
+        return true;
+      }
+
+      const res = await deleteRetirementScenarioAction(scenarioId);
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return false;
+      }
+
+      setRetirementScenarios((prev) => prev.filter((s) => s.id !== scenarioId));
+      showToast("Escenario eliminado.");
+      return true;
+    },
+    [
+      mode,
+      retirementScenarios,
+      settings,
+      assets,
+      transactions,
+      persistLocalDemo,
+      showToast,
+    ]
+  );
+
   const signOutAccount = useCallback(async () => {
     if (mode !== "supabase") return;
     const sb = createClient();
@@ -778,6 +903,7 @@ export function InvestmentsProvider({
     settings,
     assets,
     transactions,
+    retirementScenarios,
     exchangeRates,
     latestRatesMap,
     displayCurrency,
@@ -807,6 +933,8 @@ export function InvestmentsProvider({
     createTransaction,
     updateTransaction,
     deleteTransaction,
+    saveRetirementScenario,
+    deleteRetirementScenario,
     signOutAccount,
   };
 

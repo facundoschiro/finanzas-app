@@ -10,6 +10,8 @@ import type {
   InvestmentAsset,
   InvestmentSettings,
   InvestmentTransaction,
+  RetirementScenario,
+  RetirementWindowMonths,
 } from "@/types/investments";
 
 async function requireAuthenticatedInvestmentsClient() {
@@ -117,6 +119,8 @@ const TransactionInputSchema = z.object({
 
 function revalidateInvestmentsRoutes() {
   revalidatePath("/inversiones");
+  revalidatePath("/inversiones/arbitraje");
+  revalidatePath("/inversiones/retiro");
   revalidatePath("/inversiones/ajustes");
 }
 
@@ -497,6 +501,115 @@ export async function deleteInvestmentTransactionAction(
     .from("inv_transactions")
     .delete()
     .eq("id", txId)
+    .eq("user_id", auth.user.id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidateInvestmentsRoutes();
+  return { ok: true };
+}
+
+const RetirementScenarioSchema = z.object({
+  id: z.string().uuid().optional(),
+  nombre: z.string().trim().min(1).max(80),
+  capital_inicial_usd: z.number().min(0),
+  aporte_mensual_usd: z.number().min(0),
+  tasa_real_anual_pct: z.number().min(0).max(30),
+  anios: z.number().int().min(1).max(60),
+  gasto_mensual_objetivo_usd: z.number().min(0),
+  swr_pct: z.number().positive().max(15),
+  capitalizacion: z.enum(["MENSUAL", "ANUAL"]).default("MENSUAL"),
+  usar_datos_finanzas: z.boolean().default(false),
+  ventana_finanzas_meses: z.union([z.literal(3), z.literal(6), z.literal(12)]).default(6),
+  es_principal: z.boolean().default(false),
+});
+
+function normalizeScenarioRow(row: Record<string, unknown>): RetirementScenario {
+  const rawW = Number(row.ventana_finanzas_meses);
+  const ventana: RetirementWindowMonths = rawW === 3 || rawW === 12 ? rawW : 6;
+  return {
+    id: String(row.id),
+    user_id: row.user_id ? String(row.user_id) : undefined,
+    nombre: String(row.nombre),
+    capital_inicial_usd: Number(row.capital_inicial_usd) || 0,
+    aporte_mensual_usd: Number(row.aporte_mensual_usd) || 0,
+    tasa_real_anual_pct: Number(row.tasa_real_anual_pct) || 7,
+    anios: Math.max(1, Math.round(Number(row.anios) || 20)),
+    gasto_mensual_objetivo_usd: Number(row.gasto_mensual_objetivo_usd) || 0,
+    swr_pct: Number(row.swr_pct) || 4,
+    capitalizacion: row.capitalizacion === "ANUAL" ? "ANUAL" : "MENSUAL",
+    usar_datos_finanzas: Boolean(row.usar_datos_finanzas),
+    ventana_finanzas_meses: ventana,
+    es_principal: Boolean(row.es_principal),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export async function upsertRetirementScenarioAction(
+  input: z.infer<typeof RetirementScenarioSchema>
+): Promise<
+  { ok: true; scenario: RetirementScenario } | { ok: false; error: string }
+> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const parsed = RetirementScenarioSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Datos del escenario de retiro inválidos." };
+  }
+
+  const v = parsed.data;
+  const payload = {
+    user_id: auth.user.id,
+    nombre: v.nombre,
+    capital_inicial_usd: v.capital_inicial_usd,
+    aporte_mensual_usd: v.aporte_mensual_usd,
+    tasa_real_anual_pct: v.tasa_real_anual_pct,
+    anios: v.anios,
+    gasto_mensual_objetivo_usd: v.gasto_mensual_objetivo_usd,
+    swr_pct: v.swr_pct,
+    capitalizacion: v.capitalizacion,
+    usar_datos_finanzas: v.usar_datos_finanzas,
+    ventana_finanzas_meses: v.ventana_finanzas_meses,
+    es_principal: v.es_principal,
+  };
+
+  const query = v.id
+    ? auth.supabase
+        .from("inv_retirement_scenarios")
+        .update(payload)
+        .eq("id", v.id)
+        .eq("user_id", auth.user.id)
+    : auth.supabase.from("inv_retirement_scenarios").insert(payload);
+
+  const { data, error } = await query.select("*").single();
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? "No se pudo guardar el escenario.",
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return {
+    ok: true,
+    scenario: normalizeScenarioRow(data as Record<string, unknown>),
+  };
+}
+
+export async function deleteRetirementScenarioAction(
+  scenarioId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const { error } = await auth.supabase
+    .from("inv_retirement_scenarios")
+    .delete()
+    .eq("id", scenarioId)
     .eq("user_id", auth.user.id);
 
   if (error) {

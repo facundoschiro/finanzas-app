@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   AlertCircle,
+  ArrowLeftRight,
   Briefcase,
   CheckCircle2,
   LogOut,
@@ -13,6 +14,7 @@ import {
   RefreshCw,
   Settings,
   Sun,
+  Target,
   X,
 } from "lucide-react";
 import { AssetDetailModal } from "@/components/investments/asset-detail-modal";
@@ -68,14 +70,36 @@ export function InvestmentsShell({
     return () => clearInterval(id);
   }, [lastQuotesUpdatedAt]);
 
+  const isArbitrage = pathname?.startsWith("/inversiones/arbitraje") ?? false;
+  const isRetirement = pathname?.startsWith("/inversiones/retiro") ?? false;
   const isSettings = pathname?.startsWith("/inversiones/ajustes") ?? false;
-  const pageTitle = isSettings ? "Ajustes de Inversiones" : "Portfolio";
+  const isPortfolio = !isArbitrage && !isRetirement && !isSettings;
+
+  const pageTitle = isArbitrage
+    ? "Arbitraje ARS vs. D"
+    : isRetirement
+      ? "Retiro e Interés Compuesto"
+      : isSettings
+        ? "Ajustes de Inversiones"
+        : "Portfolio";
   const freshnessText = quotesLoading
     ? "Actualizando precios..."
     : formatRelativeMinutes(lastQuotesUpdatedAt, nowMs);
 
   const navItems = [
-    { href: "/inversiones", label: "Portfolio", icon: Briefcase, active: !isSettings },
+    { href: "/inversiones", label: "Portfolio", icon: Briefcase, active: isPortfolio },
+    {
+      href: "/inversiones/arbitraje",
+      label: "Arbitraje",
+      icon: ArrowLeftRight,
+      active: isArbitrage,
+    },
+    {
+      href: "/inversiones/retiro",
+      label: "Retiro",
+      icon: Target,
+      active: isRetirement,
+    },
     {
       href: "/inversiones/ajustes",
       label: "Ajustes",
@@ -365,13 +389,13 @@ export function InvestmentsShell({
         </main>
       </div>
 
-      {/* BOTTOM NAVIGATION MOBILE */}
-      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-3 items-end border-t border-[#e2dfd6] bg-white/95 px-2 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
+      {/* BOTTOM NAVIGATION MOBILE (5 ACCESOS CON BOTÓN CENTRAL ELEVADO) */}
+      <nav className="fixed right-0 bottom-0 left-0 z-40 grid grid-cols-5 items-end border-t border-[#e2dfd6] bg-white/95 px-1 pt-1.5 pb-[calc(0.45rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden dark:border-[#1f2735] dark:bg-[#11161f]/95">
         <Link
           href="/inversiones"
           className={cn(
-            "flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-semibold",
-            !isSettings
+            "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
+            isPortfolio
               ? "text-[#111318] dark:text-[#f3f4f6]"
               : "text-[#747b88] dark:text-[#6b7280]"
           )}
@@ -379,10 +403,28 @@ export function InvestmentsShell({
           <Briefcase
             className={cn(
               "h-4 w-4",
-              !isSettings ? "text-indigo-600 dark:text-indigo-400" : ""
+              isPortfolio ? "text-indigo-600 dark:text-indigo-400" : ""
             )}
           />
           <span>Portfolio</span>
+        </Link>
+
+        <Link
+          href="/inversiones/arbitraje"
+          className={cn(
+            "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
+            isArbitrage
+              ? "text-[#111318] dark:text-[#f3f4f6]"
+              : "text-[#747b88] dark:text-[#6b7280]"
+          )}
+        >
+          <ArrowLeftRight
+            className={cn(
+              "h-4 w-4",
+              isArbitrage ? "text-indigo-600 dark:text-indigo-400" : ""
+            )}
+          />
+          <span>Arbitraje</span>
         </Link>
 
         <div className="flex flex-col items-center justify-end pb-0.5">
@@ -400,9 +442,27 @@ export function InvestmentsShell({
         </div>
 
         <Link
+          href="/inversiones/retiro"
+          className={cn(
+            "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
+            isRetirement
+              ? "text-[#111318] dark:text-[#f3f4f6]"
+              : "text-[#747b88] dark:text-[#6b7280]"
+          )}
+        >
+          <Target
+            className={cn(
+              "h-4 w-4",
+              isRetirement ? "text-indigo-600 dark:text-indigo-400" : ""
+            )}
+          />
+          <span>Retiro</span>
+        </Link>
+
+        <Link
           href="/inversiones/ajustes"
           className={cn(
-            "flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-semibold",
+            "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
             isSettings
               ? "text-[#111318] dark:text-[#f3f4f6]"
               : "text-[#747b88] dark:text-[#6b7280]"
