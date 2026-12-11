@@ -12,6 +12,7 @@ import {
   PiggyBank,
   Scissors,
 } from "lucide-react";
+import { CompensateDeficitModal } from "@/components/modals/compensate-deficit-modal";
 import {
   Badge,
   Card,
@@ -21,6 +22,7 @@ import {
   ProgressBar,
 } from "@/components/ui/primitives";
 import { useFinance, type QuadrantFilter } from "@/context/finance-context";
+import { evaluateDeficitCompensation } from "@/lib/finance/deficit-compensation";
 import {
   convertAmount,
   formatDateDisplay,
@@ -60,6 +62,7 @@ export function KpiAndChartsSection() {
     null
   );
   const [confirmingSavings, setConfirmingSavings] = useState(false);
+  const [compensateOpen, setCompensateOpen] = useState(false);
 
   // Estado del Simulador de "Ajuste de Cinturón" para el próximo mes
   const [excludedFixedIds, setExcludedFixedIds] = useState<string[]>([]);
@@ -72,6 +75,28 @@ export function KpiAndChartsSection() {
   const heroAvailableAmount = isSavingsReserveSkipped
     ? budgetSummary.saldoSinReservaAhorro
     : budgetSummary.saldoDisponibleParaGastar;
+
+  const deficitCompensation = useMemo(
+    () =>
+      evaluateDeficitCompensation({
+        workspace: activeWorkspace,
+        period: selectedPeriod,
+        transactions: state.transactions,
+        budgetSummary,
+        savingsSummary,
+        displayCurrency: cur,
+        currentFxRate,
+      }),
+    [
+      activeWorkspace,
+      selectedPeriod,
+      state.transactions,
+      budgetSummary,
+      savingsSummary,
+      cur,
+      currentFxRate,
+    ]
+  );
 
   const catMap = useMemo(
     () => new Map(state.categories.map((c) => [c.id, c])),
@@ -357,6 +382,16 @@ export function KpiAndChartsSection() {
                     oppositeCur
                   )}
                 </span>
+                {deficitCompensation.show && (
+                  <button
+                    type="button"
+                    onClick={() => setCompensateOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70"
+                  >
+                    <PiggyBank className="h-3.5 w-3.5" />
+                    Compensar saldo
+                  </button>
+                )}
               </div>
 
               {budgetSummary.ingresosTotales > 0 && (
@@ -1187,6 +1222,12 @@ export function KpiAndChartsSection() {
           </div>
         )}
       </Modal>
+
+      <CompensateDeficitModal
+        open={compensateOpen}
+        onClose={() => setCompensateOpen(false)}
+        deficitInfo={deficitCompensation}
+      />
     </div>
   );
 }

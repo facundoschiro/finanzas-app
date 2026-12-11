@@ -56,6 +56,12 @@ import {
   calculateWorkspaceSavingsSummary,
 } from "../src/lib/finance/savings";
 import {
+  evaluateDeficitCompensation,
+  FREE_SAVINGS_RESCUE_PREFIX,
+  isFreeSavingsRescueTransaction,
+  planMonthSavingsReduction,
+} from "../src/lib/finance/deficit-compensation";
+import {
   buildSampleStatementForPeriod,
   parseAndReconcileStatement,
   partitionStatementLinesForImport,
@@ -3639,4 +3645,299 @@ test("Importador PDF/Excel vincula compras en 1 pago a la tarjeta destino, deja 
   assert.equal(summary.totalArs, 169224.91);
   assert.equal(summary.totalUsd, 11.59);
   assert.equal(summary.hasPending, true);
+});
+
+test("Compensación de saldo negativo: se oculta sin ingresos, reduce ahorro del mes y descuenta rescates de ahorro libre sin alterar ingreso base", () => {
+  const clean = buildCleanStateSnapshot();
+  const ws = clean.workspaces.find((w) => w.tipo === "PERSONAL")!;
+  const fx = 1600;
+
+  const mkTx = (
+    overrides: Partial<(typeof clean.transactions)[number]> & {
+      id: string;
+      tipo: "INGRESO" | "EGRESO" | "AHORRO";
+      descripcion: string;
+      monto: number;
+      fecha: string;
+      periodo_presupuestario: string;
+    }
+  ) => ({
+    workspace_id: ws.id,
+    created_by_user_id: "u1",
+    paid_by_user_id: "u1",
+    moneda: "ARS" as const,
+    fx_rate_snapshot: fx,
+    es_fijo: false,
+    es_necesario: true,
+    category_id: null,
+    metodo_pago: "TRANSFERENCIA" as const,
+    estado: "CONFIRMADO" as const,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+    linked_transaction_id: null,
+    ...overrides,
+  });
+
+  // 1. Mes futuro (marzo) con cuotas cargadas pero SIN ingresos -> NO debe aparecer el botón
+  const marchCard = {
+    id: "card-march",
+    workspace_id: ws.id,
+    owner_user_id: "u1",
+    nombre: "Visa",
+    dia_cierre_habitual: 20,
+    dia_vencimiento_habitual: 5,
+  };
+  const marchPlan = {
+    id: "plan-march",
+    workspace_id: ws.id,
+    card_id: marchCard.id,
+    paid_by_user_id: "u1",
+    descripcion: "Heladera 6 cuotas",
+    monto_total: 600000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 6,
+    fecha_compra: "2026-12-01",
+    es_fijo: false,
+    es_necesario: true,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const marchInsts = generateInstallments(marchPlan, "2027-01");
+  const priorSavingTx = mkTx({
+    id: "tx-prior-sav",
+    tipo: "AHORRO",
+    descripcion: "Ahorro diciembre",
+    monto: 300000,
+    fecha: "2026-12-05",
+    periodo_presupuestario: "2026-12",
+  });
+
+  const marchBudget = calculateUnifiedBudget({
+    workspace: ws,
+    transactions: [priorSavingTx],
+    plans: [marchPlan],
+    installments: marchInsts,
+    cards: [marchCard],
+    period: "2027-03",
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  const marchSavings = calculateWorkspaceSavingsSummary({
+    workspace: ws,
+    transactions: [priorSavingTx],
+    goals: [],
+    currentFxRate: fx,
+    currentPeriod: "2027-03",
+  });
+  const marchEval = evaluateDeficitCompensation({
+    workspace: ws,
+    period: "2027-03",
+    transactions: [priorSavingTx],
+    budgetSummary: marchBudget,
+    savingsSummary: marchSavings,
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  assert.equal(marchBudget.ingresosTotales, 0);
+  assert.equal(marchEval.show, false);
+
+  // 2. Mes con sueldo y gastos por debajo del ingreso (rojo SOLO por meta 20% sin confirmar) -> NO mostrar
+  const txSalaryOnly = mkTx({
+    id: "tx-sal-only",
+    tipo: "INGRESO",
+    descripcion: "Sueldo",
+    monto: 2000000,
+    fecha: "2027-01-01",
+    periodo_presupuestario: "2027-01",
+  });
+  const txExpUnder = mkTx({
+    id: "tx-exp-under",
+    tipo: "EGRESO",
+    descripcion: "Gastos varios",
+    monto: 1700000,
+    fecha: "2027-01-10",
+    periodo_presupuestario: "2027-01",
+  });
+  const reserveOnlyBudget = calculateUnifiedBudget({
+    workspace: ws,
+    transactions: [priorSavingTx, txSalaryOnly, txExpUnder],
+    plans: [],
+    installments: [],
+    cards: [],
+    period: "2027-01",
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  const reserveOnlyEval = evaluateDeficitCompensation({
+    workspace: ws,
+    period: "2027-01",
+    transactions: [priorSavingTx, txSalaryOnly, txExpUnder],
+    budgetSummary: reserveOnlyBudget,
+    savingsSummary: marchSavings,
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  assert.ok(reserveOnlyBudget.saldoDisponibleParaGastar < 0);
+  assert.ok(reserveOnlyBudget.saldoSinReservaAhorro > 0);
+  assert.equal(reserveOnlyEval.show, false);
+
+  // 3. Caso real de enero: sueldo $2M, ahorro 20% ($400k), gastos $1.65M -> faltante -$50k, reduce ahorro del mes
+  const txJanSav = mkTx({
+    id: "tx-jan-sav",
+    tipo: "AHORRO",
+    descripcion: "Ahorro mensual (20%)",
+    monto: 400000,
+    fecha: "2027-01-02",
+    periodo_presupuestario: "2027-01",
+  });
+  const txJanExp = mkTx({
+    id: "tx-jan-exp",
+    tipo: "EGRESO",
+    descripcion: "Tarjeta + fijos",
+    monto: 1650000,
+    fecha: "2027-01-12",
+    periodo_presupuestario: "2027-01",
+  });
+  const janTxsOnly = [txSalaryOnly, txJanSav, txJanExp];
+  const janBudget = calculateUnifiedBudget({
+    workspace: ws,
+    transactions: janTxsOnly,
+    plans: [],
+    installments: [],
+    cards: [],
+    period: "2027-01",
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  const janSavings = calculateWorkspaceSavingsSummary({
+    workspace: ws,
+    transactions: janTxsOnly,
+    goals: [],
+    currentFxRate: fx,
+    currentPeriod: "2027-01",
+  });
+  const janEval = evaluateDeficitCompensation({
+    workspace: ws,
+    period: "2027-01",
+    transactions: janTxsOnly,
+    budgetSummary: janBudget,
+    savingsSummary: janSavings,
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  assert.equal(janEval.show, true);
+  assert.equal(janEval.deficitAmount, 50000);
+  assert.equal(janEval.canReduceMonthSavings, true);
+  assert.equal(janEval.canRescueFromSavings, false);
+
+  const reduction = planMonthSavingsReduction({
+    monthSavingsTxs: janEval.monthSavingsTxs,
+    targetAmountInDisplay: 50000,
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  assert.equal(reduction.operations.length, 1);
+  assert.equal(reduction.operations[0].kind, "UPDATE");
+  if (reduction.operations[0].kind === "UPDATE") {
+    assert.equal(reduction.operations[0].nextMonto, 350000);
+  }
+  assert.equal(reduction.totalReducedInDisplay, 50000);
+
+  // 4. Reducción sobre múltiples movimientos de ahorro del mismo mes (DELETE + UPDATE)
+  const multiReduction = planMonthSavingsReduction({
+    monthSavingsTxs: [
+      mkTx({
+        id: "tx-s1",
+        tipo: "AHORRO",
+        descripcion: "Ahorro 1",
+        monto: 30000,
+        fecha: "2027-01-03",
+        periodo_presupuestario: "2027-01",
+      }),
+      mkTx({
+        id: "tx-s2",
+        tipo: "AHORRO",
+        descripcion: "Ahorro 2",
+        monto: 40000,
+        fecha: "2027-01-05",
+        periodo_presupuestario: "2027-01",
+      }),
+    ],
+    targetAmountInDisplay: 50000,
+    displayCurrency: "ARS",
+    currentFxRate: fx,
+  });
+  assert.equal(multiReduction.operations.length, 2);
+  assert.equal(multiReduction.operations[0].kind, "DELETE");
+  assert.equal(multiReduction.operations[1].kind, "UPDATE");
+  if (multiReduction.operations[1].kind === "UPDATE") {
+    assert.equal(multiReduction.operations[1].nextMonto, 20000);
+  }
+
+  // 5. Rescate desde Ahorro libre descuenta patrimonio en Ahorros y NO contamina ingreso base de Análisis
+  const rescueTx = mkTx({
+    id: "tx-rescue-free",
+    tipo: "INGRESO",
+    descripcion: FREE_SAVINGS_RESCUE_PREFIX,
+    monto: 80000,
+    fecha: "2027-02-15",
+    periodo_presupuestario: "2027-02",
+  });
+  assert.equal(isFreeSavingsRescueTransaction(rescueTx), true);
+  assert.equal(
+    isFreeSavingsRescueTransaction({
+      tipo: "INGRESO",
+      descripcion: "Rescate de ahorros (Fondo Emergencia)",
+    }),
+    false
+  );
+
+  const afterRescueSavings = calculateWorkspaceSavingsSummary({
+    workspace: ws,
+    transactions: [priorSavingTx, rescueTx],
+    goals: [],
+    currentFxRate: fx,
+    currentPeriod: "2027-02",
+  });
+  assert.equal(afterRescueSavings.ahorroHistoricoArs, 300000);
+  assert.equal(afterRescueSavings.totalUsadoArs, 80000);
+  assert.equal(afterRescueSavings.patrimonioAhorradoArs, 220000);
+  assert.equal(afterRescueSavings.libreSinAsignarArs, 220000);
+
+  // Verificar que el rescate no entra como Sueldo y Honorarios en Análisis -> + Fijos
+  const salaryCat = clean.categories.find((c) => /sueldo/i.test(c.nombre))!;
+  const febSalary = mkTx({
+    id: "tx-feb-sal",
+    tipo: "INGRESO",
+    descripcion: "Sueldo Febrero",
+    monto: 2000000,
+    category_id: salaryCat.id,
+    fecha: "2027-02-01",
+    periodo_presupuestario: "2027-02",
+  });
+  const futureCommitments = getFutureCardCommitments({
+    plans: [],
+    installments: [],
+    cards: [],
+    workspaceId: ws.id,
+    startPeriod: "2027-02",
+    monthsCount: 12,
+    currentFxRate: fx,
+  });
+  const projection = calculateFutureCommitmentsWithFixed({
+    workspaceId: ws.id,
+    startPeriod: "2027-02",
+    currentFxRate: fx,
+    futureCommitments,
+    recurringTemplates: [],
+    transactions: [febSalary, rescueTx],
+    plans: [],
+    installments: [],
+    categories: clean.categories,
+  });
+  assert.equal(projection.incomeSourceKind, "SALARY_CATEGORY");
+  assert.equal(projection.estimatedMonthlyIncomeArs, 2000000);
 });

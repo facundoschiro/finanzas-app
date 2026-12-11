@@ -1,3 +1,4 @@
+import { isFreeSavingsRescueTransaction } from "@/lib/finance/deficit-compensation";
 import { convertAmount, getEffectiveTransactionPeriod } from "@/lib/utils";
 import type {
   Currency,
@@ -151,13 +152,12 @@ export function calculateWorkspaceSavingsSummary(params: {
     (t) => t.workspace_id === workspace.id
   );
 
-  const totalUsadoUsdRaw = wsGoals.reduce((acc, g) => {
+  const goalsUsedUsdRaw = wsGoals.reduce((acc, g) => {
     const used = g.monto_usado ?? 0;
     return acc + convertAmount(used, g.moneda, "USD", safeFx);
   }, 0);
-  const totalUsadoUsd = roundForCurrency(totalUsadoUsdRaw, "USD");
-  const totalUsadoArs = Math.round(totalUsadoUsd * safeFx);
 
+  let freeSavingsRescuedUsdRaw = 0;
   let ahorroHistoricoUsd = 0;
   let ahorroHistoricoArs = 0;
   let patrimonioAhorradoUsd = 0;
@@ -181,10 +181,21 @@ export function calculateWorkspaceSavingsSummary(params: {
       if (txPeriod === currentPeriod) {
         ahorroMesActualUsdRaw += txUsd;
       }
-    } else if (tx.tipo === "INGRESO" && txPeriod === currentPeriod) {
-      ingresosMesActualUsdRaw += txUsd;
+    } else if (tx.tipo === "INGRESO") {
+      if (isFreeSavingsRescueTransaction(tx)) {
+        freeSavingsRescuedUsdRaw += txUsd;
+      }
+      if (txPeriod === currentPeriod) {
+        ingresosMesActualUsdRaw += txUsd;
+      }
     }
   }
+
+  const totalUsadoUsd = roundForCurrency(
+    goalsUsedUsdRaw + freeSavingsRescuedUsdRaw,
+    "USD"
+  );
+  const totalUsadoArs = Math.round(totalUsadoUsd * safeFx);
 
   ahorroHistoricoUsd = roundForCurrency(ahorroHistoricoUsd, "USD");
 
