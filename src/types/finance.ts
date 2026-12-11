@@ -290,6 +290,10 @@ export interface FutureCommitmentPoint {
   label: string; // Ej: "Nov 26"
   totalArs: number;
   totalUsd: number;
+  cuotasOnlyArs?: number;
+  cuotasOnlyUsd?: number;
+  onePayArs?: number;
+  onePayUsd?: number;
   byCard: Record<string, number>;
 }
 

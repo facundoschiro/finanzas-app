@@ -223,6 +223,8 @@ export function getFutureCardCommitments(params: {
     const periodo = addMonthsToPeriod(startPeriod, offset);
     const byCard: Record<string, number> = {};
     let totalArs = 0;
+    let cuotasOnlyArs = 0;
+    let onePayArs = 0;
 
     for (const inst of installments) {
       if (inst.periodo_resumen !== periodo || inst.estado !== "PENDIENTE") {
@@ -238,14 +240,24 @@ export function getFutureCardCommitments(params: {
         currentFxRate
       );
       totalArs += amountArs;
+      if (plan.cantidad_cuotas > 1) {
+        cuotasOnlyArs += amountArs;
+      } else {
+        onePayArs += amountArs;
+      }
       byCard[cardName] = (byCard[cardName] ?? 0) + Math.round(amountArs);
     }
 
+    const fxDiv = currentFxRate > 0 ? currentFxRate : 1;
     points.push({
       periodo,
       label: formatPeriodLabel(periodo),
       totalArs: Math.round(totalArs),
-      totalUsd: Number((totalArs / (currentFxRate > 0 ? currentFxRate : 1)).toFixed(2)),
+      totalUsd: Number((totalArs / fxDiv).toFixed(2)),
+      cuotasOnlyArs: Math.round(cuotasOnlyArs),
+      cuotasOnlyUsd: Number((cuotasOnlyArs / fxDiv).toFixed(2)),
+      onePayArs: Math.round(onePayArs),
+      onePayUsd: Number((onePayArs / fxDiv).toFixed(2)),
       byCard,
     });
   }

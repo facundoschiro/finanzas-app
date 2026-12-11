@@ -14,11 +14,14 @@ import {
   deleteInvestmentAssetAction,
   deleteInvestmentTransactionAction,
   deleteRetirementScenarioAction,
+  deleteValuationAction,
+  toggleValuationFavoriteAction,
   updateAssetManualPriceAction,
   updateInvestmentTransactionAction,
   upsertInvestmentAssetAction,
   upsertInvestmentSettingsAction,
   upsertRetirementScenarioAction,
+  upsertValuationAction,
 } from "@/actions/investments-actions";
 import {
   DEFAULT_FALLBACK_RATES,
@@ -34,6 +37,7 @@ import type {
   Profile,
 } from "@/types/finance";
 import type {
+  FairValueProfile,
   HydratedInvestmentsData,
   InvestmentAsset,
   InvestmentAssetClass,
@@ -43,10 +47,15 @@ import type {
   InvestmentTransactionType,
   MarketQuote,
   PortfolioSummary,
+  QualityLabel,
   RetirementCompounding,
   RetirementScenario,
   RetirementWindowMonths,
+  SavedValuation,
+  ValuationConviction,
+  ValuationMoat,
   ValuationProfile,
+  ValuationThesisState,
 } from "@/types/investments";
 
 const THEME_STORAGE_KEY = "finanzas_theme";
@@ -111,6 +120,35 @@ export interface SaveRetirementScenarioInput {
   es_principal?: boolean;
 }
 
+export interface SaveValuationInput {
+  ticker: string;
+  ticker_cedear?: string | null;
+  nombre: string;
+  valuation_profile: FairValueProfile;
+  ratio_cedear?: number | null;
+  sector?: string | null;
+  pais?: string | null;
+  moneda_analisis?: string;
+  precio_actual_usd: number;
+  fair_value_usd: number;
+  fair_value_conservador_usd?: number | null;
+  fair_value_optimista_usd?: number | null;
+  fair_value_referencia_usd?: number | null;
+  referencia_fuente?: string | null;
+  estado_tesis?: ValuationThesisState;
+  conviccion?: ValuationConviction | null;
+  moat_manual?: ValuationMoat | null;
+  es_favorito?: boolean;
+  margen_seguridad_pct: number;
+  upside_pct: number;
+  cagr_proyectado_pct?: number | null;
+  quality_score: number;
+  quality_label: QualityLabel;
+  inputs_json: Record<string, unknown>;
+  fundamentals_snapshot_json: Record<string, unknown>;
+  notas?: string | null;
+}
+
 interface ToastState {
   message: string;
   kind: "success" | "error";
@@ -123,6 +161,7 @@ interface InvestmentsContextValue {
   assets: InvestmentAsset[];
   transactions: InvestmentTransaction[];
   retirementScenarios: RetirementScenario[];
+  valuations: SavedValuation[];
   exchangeRates: ExchangeRate[];
   latestRatesMap: Record<ExchangeRateType, number>;
   displayCurrency: Currency;
@@ -163,6 +202,12 @@ interface InvestmentsContextValue {
     input: SaveRetirementScenarioInput
   ) => Promise<RetirementScenario | null>;
   deleteRetirementScenario: (scenarioId: string) => Promise<boolean>;
+  saveValuation: (input: SaveValuationInput) => Promise<SavedValuation | null>;
+  toggleValuationFavorite: (
+    valuationId: string,
+    es_favorito: boolean
+  ) => Promise<boolean>;
+  deleteValuation: (valuationId: string) => Promise<boolean>;
   signOutAccount: () => Promise<void>;
 }
 
@@ -187,6 +232,9 @@ export function InvestmentsProvider({
   const [retirementScenarios, setRetirementScenarios] = useState<
     RetirementScenario[]
   >(initialData.retirementScenarios ?? []);
+  const [valuations, setValuations] = useState<SavedValuation[]>(
+    initialData.valuations ?? []
+  );
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>(
     initialData.exchangeRates
   );
@@ -268,6 +316,7 @@ export function InvestmentsProvider({
         assets: InvestmentAsset[];
         transactions: InvestmentTransaction[];
         retirementScenarios: RetirementScenario[];
+        valuations: SavedValuation[];
       }>;
       if (parsed.settings) {
         setSettings({ ...DEFAULT_INVESTMENT_SETTINGS, ...parsed.settings });
@@ -278,6 +327,7 @@ export function InvestmentsProvider({
         setTransactions(parsed.transactions);
       if (Array.isArray(parsed.retirementScenarios))
         setRetirementScenarios(parsed.retirementScenarios);
+      if (Array.isArray(parsed.valuations)) setValuations(parsed.valuations);
     } catch {
       // Ignore corrupt local state
     }
@@ -288,7 +338,8 @@ export function InvestmentsProvider({
       nextSettings: InvestmentSettings,
       nextAssets: InvestmentAsset[],
       nextTransactions: InvestmentTransaction[],
-      nextScenarios?: RetirementScenario[]
+      nextScenarios?: RetirementScenario[],
+      nextValuations?: SavedValuation[]
     ) => {
       if (mode !== "demo") return;
       try {
@@ -299,13 +350,14 @@ export function InvestmentsProvider({
             assets: nextAssets,
             transactions: nextTransactions,
             retirementScenarios: nextScenarios ?? retirementScenarios,
+            valuations: nextValuations ?? valuations,
           })
         );
       } catch {
         // Ignore storage quota errors
       }
     },
-    [mode, retirementScenarios]
+    [mode, retirementScenarios, valuations]
   );
 
   const latestRatesMap = useMemo(() => {
@@ -868,6 +920,190 @@ export function InvestmentsProvider({
     ]
   );
 
+  const saveValuation = useCallback(
+    async (input: SaveValuationInput) => {
+      const normalizedTicker = input.ticker.trim().toUpperCase();
+      if (mode === "demo") {
+        const now = new Date().toISOString();
+        const existing = valuations.find((v) => v.ticker === normalizedTicker);
+        const saved: SavedValuation = {
+          id: existing?.id ?? `val-${crypto.randomUUID()}`,
+          user_id: currentUser?.id ?? "local-user",
+          ticker: normalizedTicker,
+          ticker_cedear: input.ticker_cedear
+            ? input.ticker_cedear.toUpperCase()
+            : null,
+          nombre: input.nombre.trim(),
+          valuation_profile: input.valuation_profile,
+          ratio_cedear: input.ratio_cedear ?? null,
+          sector: input.sector ?? null,
+          pais: input.pais ?? null,
+          moneda_analisis: input.moneda_analisis ?? "USD",
+          precio_actual_usd: input.precio_actual_usd,
+          fair_value_usd: input.fair_value_usd,
+          fair_value_conservador_usd: input.fair_value_conservador_usd ?? null,
+          fair_value_optimista_usd: input.fair_value_optimista_usd ?? null,
+          fair_value_referencia_usd: input.fair_value_referencia_usd ?? null,
+          referencia_fuente: input.referencia_fuente ?? null,
+          estado_tesis: input.estado_tesis ?? "RADAR",
+          conviccion: input.conviccion ?? null,
+          moat_manual: input.moat_manual ?? null,
+          es_favorito: Boolean(input.es_favorito),
+          margen_seguridad_pct: input.margen_seguridad_pct,
+          upside_pct: input.upside_pct,
+          cagr_proyectado_pct: input.cagr_proyectado_pct ?? null,
+          quality_score: input.quality_score,
+          quality_label: input.quality_label,
+          inputs_json: input.inputs_json,
+          fundamentals_snapshot_json: input.fundamentals_snapshot_json,
+          notas: input.notas ?? null,
+          valuated_at: now,
+          created_at: existing?.created_at ?? now,
+          updated_at: now,
+        };
+        const next = [
+          saved,
+          ...valuations.filter((v) => v.ticker !== normalizedTicker),
+        ].sort((a, b) => b.margen_seguridad_pct - a.margen_seguridad_pct);
+        setValuations(next);
+        persistLocalDemo(
+          settings,
+          assets,
+          transactions,
+          retirementScenarios,
+          next
+        );
+        showToast(`Valuación de ${normalizedTicker} guardada.`);
+        return saved;
+      }
+
+      const res = await upsertValuationAction({
+        ...input,
+        ticker: normalizedTicker,
+        moneda_analisis: input.moneda_analisis ?? "USD",
+        estado_tesis: input.estado_tesis ?? "RADAR",
+        es_favorito: Boolean(input.es_favorito),
+      });
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return null;
+      }
+
+      setValuations((prev) =>
+        [
+          res.valuation,
+          ...prev.filter((v) => v.ticker !== res.valuation.ticker),
+        ].sort((a, b) => b.margen_seguridad_pct - a.margen_seguridad_pct)
+      );
+      showToast(`Valuación de ${res.valuation.ticker} guardada.`);
+      return res.valuation;
+    },
+    [
+      mode,
+      valuations,
+      currentUser?.id,
+      settings,
+      assets,
+      transactions,
+      retirementScenarios,
+      persistLocalDemo,
+      showToast,
+    ]
+  );
+
+  const toggleValuationFavorite = useCallback(
+    async (valuationId: string, es_favorito: boolean) => {
+      if (mode === "demo") {
+        const next = valuations.map((v) =>
+          v.id === valuationId
+            ? { ...v, es_favorito, updated_at: new Date().toISOString() }
+            : v
+        );
+        setValuations(next);
+        persistLocalDemo(
+          settings,
+          assets,
+          transactions,
+          retirementScenarios,
+          next
+        );
+        return true;
+      }
+
+      // Optimistic update
+      setValuations((prev) =>
+        prev.map((v) => (v.id === valuationId ? { ...v, es_favorito } : v))
+      );
+
+      const res = await toggleValuationFavoriteAction({
+        valuationId,
+        es_favorito,
+      });
+      if (!res.ok) {
+        setValuations((prev) =>
+          prev.map((v) =>
+            v.id === valuationId ? { ...v, es_favorito: !es_favorito } : v
+          )
+        );
+        showToast(res.error, "error");
+        return false;
+      }
+
+      setValuations((prev) =>
+        prev.map((v) => (v.id === valuationId ? res.valuation : v))
+      );
+      return true;
+    },
+    [
+      mode,
+      valuations,
+      settings,
+      assets,
+      transactions,
+      retirementScenarios,
+      persistLocalDemo,
+      showToast,
+    ]
+  );
+
+  const deleteValuation = useCallback(
+    async (valuationId: string) => {
+      if (mode === "demo") {
+        const next = valuations.filter((v) => v.id !== valuationId);
+        setValuations(next);
+        persistLocalDemo(
+          settings,
+          assets,
+          transactions,
+          retirementScenarios,
+          next
+        );
+        showToast("Valuación eliminada.");
+        return true;
+      }
+
+      const res = await deleteValuationAction(valuationId);
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return false;
+      }
+
+      setValuations((prev) => prev.filter((v) => v.id !== valuationId));
+      showToast("Valuación eliminada.");
+      return true;
+    },
+    [
+      mode,
+      valuations,
+      settings,
+      assets,
+      transactions,
+      retirementScenarios,
+      persistLocalDemo,
+      showToast,
+    ]
+  );
+
   const signOutAccount = useCallback(async () => {
     if (mode !== "supabase") return;
     const sb = createClient();
@@ -904,6 +1140,7 @@ export function InvestmentsProvider({
     assets,
     transactions,
     retirementScenarios,
+    valuations,
     exchangeRates,
     latestRatesMap,
     displayCurrency,
@@ -935,6 +1172,9 @@ export function InvestmentsProvider({
     deleteTransaction,
     saveRetirementScenario,
     deleteRetirementScenario,
+    saveValuation,
+    toggleValuationFavorite,
+    deleteValuation,
     signOutAccount,
   };
 

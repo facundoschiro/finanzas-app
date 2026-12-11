@@ -7,11 +7,17 @@ import { loadInitialInvestmentsData } from "@/lib/supabase/investments-loader";
 import { isMfaChallengeRequired } from "@/lib/supabase/mfa";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import type {
+  FairValueProfile,
   InvestmentAsset,
   InvestmentSettings,
   InvestmentTransaction,
+  QualityLabel,
   RetirementScenario,
   RetirementWindowMonths,
+  SavedValuation,
+  ValuationConviction,
+  ValuationMoat,
+  ValuationThesisState,
 } from "@/types/investments";
 
 async function requireAuthenticatedInvestmentsClient() {
@@ -119,6 +125,7 @@ const TransactionInputSchema = z.object({
 
 function revalidateInvestmentsRoutes() {
   revalidatePath("/inversiones");
+  revalidatePath("/inversiones/fair-value");
   revalidatePath("/inversiones/arbitraje");
   revalidatePath("/inversiones/retiro");
   revalidatePath("/inversiones/ajustes");
@@ -610,6 +617,328 @@ export async function deleteRetirementScenarioAction(
     .from("inv_retirement_scenarios")
     .delete()
     .eq("id", scenarioId)
+    .eq("user_id", auth.user.id);
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+
+  revalidateInvestmentsRoutes();
+  return { ok: true };
+}
+
+const SavedValuationSchema = z.object({
+  ticker: z.string().trim().min(1).max(20),
+  ticker_cedear: z.string().trim().max(20).nullable().optional(),
+  nombre: z.string().trim().min(1).max(160),
+  valuation_profile: z.enum(["OPERATIVA", "BANCO", "ETF"]).default("OPERATIVA"),
+  ratio_cedear: z.number().positive().nullable().optional(),
+  sector: z.string().trim().max(120).nullable().optional(),
+  pais: z.string().trim().max(80).nullable().optional(),
+  moneda_analisis: z.string().trim().max(10).default("USD"),
+  precio_actual_usd: z.number().min(0),
+  fair_value_usd: z.number().min(0),
+  fair_value_conservador_usd: z.number().nullable().optional(),
+  fair_value_optimista_usd: z.number().nullable().optional(),
+  fair_value_referencia_usd: z.number().min(0).nullable().optional(),
+  referencia_fuente: z.string().trim().max(60).nullable().optional(),
+  estado_tesis: z.enum(["COMPRAR", "RADAR", "DESCARTADA"]).default("RADAR"),
+  conviccion: z.enum(["ALTA", "MEDIA", "BAJA"]).nullable().optional(),
+  moat_manual: z.enum(["AMPLIO", "ESTRECHO", "NINGUNO"]).nullable().optional(),
+  es_favorito: z.boolean().default(false),
+  margen_seguridad_pct: z.number(),
+  upside_pct: z.number(),
+  cagr_proyectado_pct: z.number().nullable().optional(),
+  quality_score: z.number().int().min(0).max(100),
+  quality_label: z.enum(["ALTA", "ACEPTABLE", "TRAMPA"]),
+  inputs_json: z.record(z.unknown()).default({}),
+  fundamentals_snapshot_json: z.record(z.unknown()).default({}),
+  notas: z.string().trim().max(2000).nullable().optional(),
+});
+
+function parseThesisState(v: unknown): ValuationThesisState {
+  return v === "COMPRAR" || v === "DESCARTADA" ? v : "RADAR";
+}
+
+function parseConviction(v: unknown): ValuationConviction | null {
+  return v === "ALTA" || v === "MEDIA" || v === "BAJA" ? v : null;
+}
+
+function parseMoatManual(v: unknown): ValuationMoat | null {
+  return v === "AMPLIO" || v === "ESTRECHO" || v === "NINGUNO" ? v : null;
+}
+
+function normalizeValuationActionRow(
+  row: Record<string, unknown>
+): SavedValuation {
+  const profile: FairValueProfile =
+    row.valuation_profile === "BANCO" || row.valuation_profile === "ETF"
+      ? row.valuation_profile
+      : "OPERATIVA";
+  const qualityLabel: QualityLabel =
+    row.quality_label === "ALTA" || row.quality_label === "TRAMPA"
+      ? row.quality_label
+      : "ACEPTABLE";
+  const snapJson =
+    row.fundamentals_snapshot_json &&
+    typeof row.fundamentals_snapshot_json === "object"
+      ? (row.fundamentals_snapshot_json as Record<string, unknown>)
+      : {};
+  const radarMeta =
+    snapJson._radar && typeof snapJson._radar === "object"
+      ? (snapJson._radar as Record<string, unknown>)
+      : {};
+
+  const rawRefFv =
+    row.fair_value_referencia_usd ?? radarMeta.fair_value_referencia_usd;
+  const rawRefSrc = row.referencia_fuente ?? radarMeta.referencia_fuente;
+  const rawPais = row.pais ?? radarMeta.pais;
+  const rawEstado = row.estado_tesis ?? radarMeta.estado_tesis;
+  const rawConviccion = row.conviccion ?? radarMeta.conviccion;
+  const rawMoat = row.moat_manual ?? radarMeta.moat_manual;
+  const rawFav =
+    row.es_favorito !== undefined ? row.es_favorito : radarMeta.es_favorito;
+
+  return {
+    id: String(row.id),
+    user_id: row.user_id ? String(row.user_id) : undefined,
+    ticker: String(row.ticker ?? "").toUpperCase(),
+    ticker_cedear: row.ticker_cedear ? String(row.ticker_cedear).toUpperCase() : null,
+    nombre: String(row.nombre ?? ""),
+    valuation_profile: profile,
+    ratio_cedear:
+      row.ratio_cedear !== null && row.ratio_cedear !== undefined
+        ? Number(row.ratio_cedear)
+        : null,
+    sector: row.sector ? String(row.sector) : null,
+    pais: rawPais ? String(rawPais) : null,
+    moneda_analisis: String(row.moneda_analisis ?? "USD"),
+    precio_actual_usd: Number(row.precio_actual_usd) || 0,
+    fair_value_usd: Number(row.fair_value_usd) || 0,
+    fair_value_conservador_usd:
+      row.fair_value_conservador_usd !== null &&
+      row.fair_value_conservador_usd !== undefined
+        ? Number(row.fair_value_conservador_usd)
+        : null,
+    fair_value_optimista_usd:
+      row.fair_value_optimista_usd !== null &&
+      row.fair_value_optimista_usd !== undefined
+        ? Number(row.fair_value_optimista_usd)
+        : null,
+    fair_value_referencia_usd:
+      rawRefFv !== null && rawRefFv !== undefined && Number.isFinite(Number(rawRefFv))
+        ? Number(rawRefFv)
+        : null,
+    referencia_fuente: rawRefSrc ? String(rawRefSrc) : null,
+    estado_tesis: parseThesisState(rawEstado),
+    conviccion: parseConviction(rawConviccion),
+    moat_manual: parseMoatManual(rawMoat),
+    es_favorito: Boolean(rawFav),
+    margen_seguridad_pct: Number(row.margen_seguridad_pct) || 0,
+    upside_pct: Number(row.upside_pct) || 0,
+    cagr_proyectado_pct:
+      row.cagr_proyectado_pct !== null && row.cagr_proyectado_pct !== undefined
+        ? Number(row.cagr_proyectado_pct)
+        : null,
+    quality_score: Number(row.quality_score) || 0,
+    quality_label: qualityLabel,
+    inputs_json:
+      row.inputs_json && typeof row.inputs_json === "object"
+        ? (row.inputs_json as Record<string, unknown>)
+        : {},
+    fundamentals_snapshot_json: snapJson,
+    notas: row.notas ? String(row.notas) : null,
+    valuated_at: row.valuated_at
+      ? String(row.valuated_at)
+      : new Date().toISOString(),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export async function upsertValuationAction(
+  input: z.input<typeof SavedValuationSchema>
+): Promise<
+  { ok: true; valuation: SavedValuation } | { ok: false; error: string }
+> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const parsed = SavedValuationSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: "Datos de valuación inválidos." };
+  }
+
+  const v = parsed.data;
+  const radarMeta = {
+    pais: v.pais ?? null,
+    fair_value_referencia_usd: v.fair_value_referencia_usd ?? null,
+    referencia_fuente: v.referencia_fuente ?? null,
+    estado_tesis: v.estado_tesis,
+    conviccion: v.conviccion ?? null,
+    moat_manual: v.moat_manual ?? null,
+    es_favorito: v.es_favorito,
+  };
+
+  const mergedSnapshot = {
+    ...v.fundamentals_snapshot_json,
+    _radar: radarMeta,
+  };
+
+  const basePayload = {
+    user_id: auth.user.id,
+    ticker: v.ticker.toUpperCase(),
+    ticker_cedear: v.ticker_cedear ? v.ticker_cedear.toUpperCase() : null,
+    nombre: v.nombre,
+    valuation_profile: v.valuation_profile,
+    ratio_cedear: v.ratio_cedear ?? null,
+    sector: v.sector ?? null,
+    moneda_analisis: v.moneda_analisis,
+    precio_actual_usd: v.precio_actual_usd,
+    fair_value_usd: v.fair_value_usd,
+    fair_value_conservador_usd: v.fair_value_conservador_usd ?? null,
+    fair_value_optimista_usd: v.fair_value_optimista_usd ?? null,
+    margen_seguridad_pct: v.margen_seguridad_pct,
+    upside_pct: v.upside_pct,
+    cagr_proyectado_pct: v.cagr_proyectado_pct ?? null,
+    quality_score: v.quality_score,
+    quality_label: v.quality_label,
+    inputs_json: v.inputs_json,
+    fundamentals_snapshot_json: mergedSnapshot,
+    notas: v.notas ?? null,
+    valuated_at: new Date().toISOString(),
+  };
+
+  const extendedPayload = {
+    ...basePayload,
+    ...radarMeta,
+  };
+
+  let { data, error } = await auth.supabase
+    .from("inv_valuations")
+    .upsert(extendedPayload, { onConflict: "user_id,ticker" })
+    .select("*")
+    .single();
+
+  // Retrocompatibilidad si todavía no se aplicó la migración 0010 en Supabase
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /column|schema cache/i.test(error.message))
+  ) {
+    const fallback = await auth.supabase
+      .from("inv_valuations")
+      .upsert(basePayload, { onConflict: "user_id,ticker" })
+      .select("*")
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? "No se pudo guardar la valuación.",
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return {
+    ok: true,
+    valuation: normalizeValuationActionRow(data as Record<string, unknown>),
+  };
+}
+
+export async function toggleValuationFavoriteAction(params: {
+  valuationId: string;
+  es_favorito: boolean;
+}): Promise<
+  { ok: true; valuation: SavedValuation } | { ok: false; error: string }
+> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const { data: existing, error: fetchErr } = await auth.supabase
+    .from("inv_valuations")
+    .select("*")
+    .eq("id", params.valuationId)
+    .eq("user_id", auth.user.id)
+    .single();
+
+  if (fetchErr || !existing) {
+    return { ok: false, error: "Valuación no encontrada." };
+  }
+
+  const prevSnap =
+    existing.fundamentals_snapshot_json &&
+    typeof existing.fundamentals_snapshot_json === "object"
+      ? (existing.fundamentals_snapshot_json as Record<string, unknown>)
+      : {};
+  const prevRadar =
+    prevSnap._radar && typeof prevSnap._radar === "object"
+      ? (prevSnap._radar as Record<string, unknown>)
+      : {};
+  const nextSnap = {
+    ...prevSnap,
+    _radar: {
+      ...prevRadar,
+      es_favorito: params.es_favorito,
+    },
+  };
+
+  let { data, error } = await auth.supabase
+    .from("inv_valuations")
+    .update({
+      es_favorito: params.es_favorito,
+      fundamentals_snapshot_json: nextSnap,
+    })
+    .eq("id", params.valuationId)
+    .eq("user_id", auth.user.id)
+    .select("*")
+    .single();
+
+  if (
+    error &&
+    (error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /column|schema cache/i.test(error.message))
+  ) {
+    const fallback = await auth.supabase
+      .from("inv_valuations")
+      .update({ fundamentals_snapshot_json: nextSnap })
+      .eq("id", params.valuationId)
+      .eq("user_id", auth.user.id)
+      .select("*")
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: error?.message ?? "No se pudo actualizar el favorito.",
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return {
+    ok: true,
+    valuation: normalizeValuationActionRow(data as Record<string, unknown>),
+  };
+}
+
+export async function deleteValuationAction(
+  valuationId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const { error } = await auth.supabase
+    .from("inv_valuations")
+    .delete()
+    .eq("id", valuationId)
     .eq("user_id", auth.user.id);
 
   if (error) {

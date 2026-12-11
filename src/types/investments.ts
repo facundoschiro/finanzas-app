@@ -356,6 +356,347 @@ export interface PersonalFinanceBridgeMetrics {
   workspaceName: string;
 }
 
+export type FairValueProfile = "OPERATIVA" | "BANCO" | "ETF";
+export type QualityLabel = "ALTA" | "ACEPTABLE" | "TRAMPA";
+export type QualityPillarStatus = "BUENO" | "REGULAR" | "MALO";
+export type ValuationThesisState = "COMPRAR" | "RADAR" | "DESCARTADA";
+export type ValuationConviction = "ALTA" | "MEDIA" | "BAJA";
+export type ValuationMoat = "AMPLIO" | "ESTRECHO" | "NINGUNO";
+
+export interface CompanyHistoricalYear {
+  year: string;
+  revenue: number | null;
+  grossProfit?: number | null;
+  operatingIncome: number | null;
+  interestExpense?: number | null;
+  netIncome: number | null;
+  operatingCashFlow: number | null;
+  freeCashFlow: number | null;
+  dilutedShares: number | null;
+  totalAssets?: number | null;
+  currentAssets?: number | null;
+  currentLiabilities?: number | null;
+  longTermDebt?: number | null;
+  totalLiabilities?: number | null;
+  retainedEarnings?: number | null;
+  operatingMargin: number | null;
+  netMargin: number | null;
+}
+
+export interface CompanyFundamentalsSnapshot {
+  ticker: string;
+  companyName: string;
+  exchange: string | null;
+  country?: string | null;
+  sector: string | null;
+  industry: string | null;
+  quoteType: string | null;
+  detectedProfile: FairValueProfile;
+  isFintechOrBankHybrid: boolean;
+  tradingCurrency: string;
+  reportCurrency: string;
+  fxRateToTradingCurrency: number;
+  fxConverted: boolean;
+  currentPrice: number;
+  dayChangePct: number | null;
+  fiftyTwoWeekLow: number | null;
+  fiftyTwoWeekHigh: number | null;
+  sparkline1Y: number[];
+  marketCap: number | null;
+  enterpriseValue: number | null;
+  revenueTTM: number | null;
+  ebitdaTTM: number | null;
+  operatingCashFlowTTM: number | null;
+  freeCashFlowTTM: number | null;
+  cashAndEquivalents: number | null;
+  totalDebt: number | null;
+  dilutedShares: number | null;
+  bookValuePerShare: number | null;
+  priceToBook: number | null;
+  priceToSales?: number | null;
+  priceToFcf?: number | null;
+  pegRatio?: number | null;
+  trailingPE: number | null;
+  forwardPE: number | null;
+  trailingEps: number | null;
+  forwardEps: number | null;
+  beta: number | null;
+  roe: number | null;
+  roa: number | null;
+  roic: number | null;
+  grossMargin?: number | null;
+  operatingMargin: number | null;
+  profitMargin: number | null;
+  fcfMargin?: number | null;
+  revenueGrowthYoY: number | null;
+  forwardRevenueGrowth?: number | null;
+  earningsGrowthYoY: number | null;
+  historicalRevenueCAGR: number | null;
+  historicalBuybackRate: number | null;
+  dividendYield: number | null;
+  payoutRatio: number | null;
+  currentRatio: number | null;
+  quickRatio?: number | null;
+  debtToEquity?: number | null;
+  interestCoverage?: number | null;
+  expenseRatio: number | null;
+  targetMeanPriceWallStreet: number | null;
+  history: CompanyHistoricalYear[];
+  sources: Array<"YAHOO" | "SEC_EDGAR">;
+  fetchedAt: string;
+}
+
+export interface PiotroskiCriterion {
+  id: string;
+  label: string;
+  group: "RENTABILIDAD" | "SOLVENCIA" | "EFICIENCIA";
+  passed: boolean | null;
+  detail: string;
+}
+
+export interface PiotroskiAssessment {
+  score: number;
+  evaluatedCount: number;
+  maxScore: 9;
+  label: "FUERTE" | "MODERADA" | "DEBIL";
+  criteria: PiotroskiCriterion[];
+}
+
+export interface AltmanZAssessment {
+  score: number;
+  zone: "SEGURA" | "GRIS" | "RIESGO";
+  detail: string;
+}
+
+export interface CountryDividendTaxInfo {
+  country: string;
+  code: string;
+  label: string;
+  withholdingPct: number | null;
+  noUsWithholding: boolean;
+  note: string;
+}
+
+export interface OperativeValuationInputs {
+  ticker: string;
+  currentPrice: number;
+  revenueTTM: number;
+  cashAndEquivalents: number;
+  totalDebt: number;
+  dilutedShares: number;
+  sector?: string | null;
+  industry?: string | null;
+  reportCurrency?: string;
+  tradingCurrency?: string;
+  fxRateToTradingCurrency?: number;
+  isFintechOrBankHybrid?: boolean;
+  ignoreNetDebt?: boolean;
+
+  // Supuestos configurables en decimal (ej. 13% = 0.13)
+  normalizedMargin: number;
+  normalizedNetMargin?: number;
+  growthStage1: number; // Años 1-5
+  growthStage2: number; // Años 6-10
+  wacc: number; // Tasa de descuento
+  terminalGrowth: number; // Crecimiento perpetuo
+  buybackRate: number; // Positivo = recompra, negativo = dilución
+  exitPER: number; // PER de salida año 10
+  targetMoS: number; // Margen de seguridad mínimo requerido
+}
+
+export interface YearlyProjection {
+  year: number;
+  revenue: number;
+  fcf: number;
+  presentValue: number;
+}
+
+export interface OperativeScenarioSummary {
+  label: "Conservador" | "Base" | "Optimista";
+  growthStage1: number;
+  wacc: number;
+  normalizedMargin: number;
+  fairValuePerShare: number;
+  marginOfSafety: number;
+  upsidePotential: number;
+  projectedCAGR: number;
+  valid: boolean;
+}
+
+export interface SensitivityMatrixCell {
+  wacc: number;
+  growthStage1: number;
+  fairValuePerShare: number | null;
+  marginOfSafety: number | null;
+  isBase: boolean;
+}
+
+export interface OperativeValuationResult {
+  valid: boolean;
+  error: string | null;
+  fairValuePerShare: number;
+  overvaluedThreshold: number;
+  enterpriseValue: number;
+  equityValue: number;
+  sumPV: number;
+  terminalValue: number;
+  pvTerminalValue: number;
+  terminalValueWeight: number;
+  marginOfSafety: number;
+  upsidePotential: number;
+  meetsTargetMoS: boolean;
+  projectedRevenueYear10: number;
+  projectedNetIncomeYear10: number;
+  projectedSharesYear10: number;
+  projectedEpsYear10: number;
+  projectedPriceYear10: number;
+  projectedCAGR: number;
+  projections: YearlyProjection[];
+  scenarios: OperativeScenarioSummary[];
+  sensitivity: {
+    waccValues: number[];
+    growthValues: number[];
+    rows: SensitivityMatrixCell[][];
+  };
+  warnings: string[];
+}
+
+export interface BankValuationInputs {
+  ticker: string;
+  currentPrice: number;
+  bookValuePerShare: number;
+  sustainableRoe: number; // decimal ej. 0.15
+  costOfEquity: number; // decimal ej. 0.11
+  perpetualGrowth: number; // decimal ej. 0.03
+  dividendYield: number; // decimal ej. 0.025
+  targetMoS: number;
+}
+
+export interface BankScenarioSummary {
+  label: "Conservador" | "Base" | "Optimista";
+  roe: number;
+  costOfEquity: number;
+  justifiedPB: number;
+  fairValuePerShare: number;
+  marginOfSafety: number;
+  valid: boolean;
+}
+
+export interface BankValuationResult {
+  valid: boolean;
+  error: string | null;
+  currentPB: number;
+  justifiedPB: number;
+  fairValuePerShare: number;
+  overvaluedThreshold: number;
+  marginOfSafety: number;
+  upsidePotential: number;
+  meetsTargetMoS: boolean;
+  expectedAnnualReturn: number;
+  scenarios: BankScenarioSummary[];
+  warnings: string[];
+}
+
+export interface EtfValuationInputs {
+  ticker: string;
+  currentPrice: number;
+  currentPE: number;
+  referencePE: number;
+  dividendYield: number; // decimal
+  expectedEarningsGrowth: number; // decimal
+  expenseRatio: number; // decimal (ej. 0.0009 = 0.09%)
+  inflationUsd: number; // decimal (ej. 0.025 = 2.5%)
+  targetMoS: number;
+}
+
+export interface EtfValuationResult {
+  valid: boolean;
+  error: string | null;
+  earningsYield: number;
+  fairValuePerShare: number;
+  overvaluedThreshold: number;
+  marginOfSafety: number;
+  upsidePotential: number;
+  meetsTargetMoS: boolean;
+  expectedNominalReturn: number;
+  expectedRealReturn: number;
+  feeDrag10Y: number; // % de capital comido por expense ratio en 10 años
+  feeDrag20Y: number;
+  warnings: string[];
+}
+
+export interface QualityPillar {
+  id: "CRECIMIENTO" | "RENTABILIDAD" | "SOLIDEZ" | "RETORNO";
+  question: string;
+  verdict: string;
+  detail: string;
+  status: QualityPillarStatus;
+  score: number;
+  maxScore: number;
+}
+
+export interface QualityMoatAssessment {
+  score: number; // 0-100
+  label: QualityLabel;
+  headline: string;
+  pillars: QualityPillar[];
+  redFlags: string[];
+  isValueTrapRisk: boolean;
+}
+
+export interface SavedValuation {
+  id: string;
+  user_id?: string;
+  ticker: string;
+  ticker_cedear: string | null;
+  nombre: string;
+  valuation_profile: FairValueProfile;
+  ratio_cedear: number | null;
+  sector: string | null;
+  pais?: string | null;
+  moneda_analisis: string;
+  precio_actual_usd: number;
+  fair_value_usd: number;
+  fair_value_conservador_usd: number | null;
+  fair_value_optimista_usd: number | null;
+  fair_value_referencia_usd?: number | null;
+  referencia_fuente?: string | null;
+  estado_tesis?: ValuationThesisState;
+  conviccion?: ValuationConviction | null;
+  moat_manual?: ValuationMoat | null;
+  es_favorito?: boolean;
+  margen_seguridad_pct: number;
+  upside_pct: number;
+  cagr_proyectado_pct: number | null;
+  quality_score: number;
+  quality_label: QualityLabel;
+  inputs_json: Record<string, unknown>;
+  fundamentals_snapshot_json: Record<string, unknown>;
+  notas: string | null;
+  valuated_at: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface LiveTickerPrice {
+  price: number;
+  changePct: number | null;
+  updatedAt: string;
+}
+
+export interface LiveValuationMetrics {
+  effectivePriceUsd: number;
+  isLivePrice: boolean;
+  dayChangePct: number | null;
+  priceDriftPct: number | null;
+  liveMarginOfSafetyPct: number;
+  liveUpsidePct: number;
+  refMarginOfSafetyPct: number | null;
+  targetMoSPct: number;
+  meetsTargetMoS: boolean;
+  valuationStatus: "INFRAVALORADA" | "JUSTA" | "SOBREVALORADA";
+}
+
 export interface HydratedInvestmentsData {
   mode: "supabase" | "demo";
   currentUser: Profile | null;
@@ -363,6 +704,7 @@ export interface HydratedInvestmentsData {
   assets: InvestmentAsset[];
   transactions: InvestmentTransaction[];
   retirementScenarios: RetirementScenario[];
+  valuations: SavedValuation[];
   exchangeRates: ExchangeRate[];
   initialQuotes: Record<string, MarketQuote>;
 }

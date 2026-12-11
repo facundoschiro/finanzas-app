@@ -3940,4 +3940,39 @@ test("Compensación de saldo negativo: se oculta sin ingresos, reduce ahorro del
   });
   assert.equal(projection.incomeSourceKind, "SALARY_CATEGORY");
   assert.equal(projection.estimatedMonthlyIncomeArs, 2000000);
+
+  // 6. getFutureCardCommitments separa cuotas (>1) vs 1 pago para el tooltip de "Solo tarjetas"
+  const onePayPlan = {
+    id: "plan-1pago-jan",
+    workspace_id: ws.id,
+    card_id: marchCard.id,
+    paid_by_user_id: "u1",
+    descripcion: "Supermercado 1 pago",
+    monto_total: 150000,
+    moneda: "ARS" as const,
+    cantidad_cuotas: 1,
+    fecha_compra: "2026-12-20",
+    es_fijo: false,
+    es_necesario: true,
+    category_id: null,
+    origen_fondos: null,
+    modo_reintegro: "NO_APLICA" as const,
+    estado_reintegro: "NO_APLICA" as const,
+  };
+  const onePayInsts = generateInstallments(onePayPlan, "2027-01");
+  const splitCommitments = getFutureCardCommitments({
+    plans: [marchPlan, onePayPlan],
+    installments: [...marchInsts, ...onePayInsts],
+    cards: [marchCard],
+    workspaceId: ws.id,
+    startPeriod: "2027-01",
+    monthsCount: 2,
+    currentFxRate: fx,
+  });
+  assert.equal(splitCommitments[0].totalArs, 250000);
+  assert.equal(splitCommitments[0].cuotasOnlyArs, 100000);
+  assert.equal(splitCommitments[0].onePayArs, 150000);
+  assert.equal(splitCommitments[1].totalArs, 100000);
+  assert.equal(splitCommitments[1].cuotasOnlyArs, 100000);
+  assert.equal(splitCommitments[1].onePayArs, 0);
 });

@@ -31,6 +31,8 @@ interface CommitmentsTooltipEntry {
   payload?: {
     total?: number;
     cuotas?: number;
+    cuotasOnly?: number;
+    onePay?: number;
     fijos?: number;
     libre?: number | null;
     income?: number;
@@ -68,7 +70,9 @@ function CommitmentsTooltip({
       : fallbackSum;
 
   if (includeFixed && row) {
-    const cuotas = Number(row.cuotas ?? 0) || 0;
+    const tarjetas = Number(row.cuotas ?? 0) || 0;
+    const cuotasOnly = Number(row.cuotasOnly ?? 0) || 0;
+    const onePay = Number(row.onePay ?? 0) || 0;
     const fijos = Number(row.fijos ?? 0) || 0;
     const income = Number(row.income ?? 0) || 0;
     const libre = typeof row.libre === "number" ? row.libre : null;
@@ -77,7 +81,7 @@ function CommitmentsTooltip({
 
     return (
       <div
-        className={`min-w-[220px] rounded-xl border px-3 py-2.5 text-xs ${
+        className={`min-w-[230px] rounded-xl border px-3 py-2.5 text-xs ${
           isDark
             ? "border-[#2a3446] bg-[#11161f] text-[#f3f4f6]"
             : "border-[#e2dfd6] bg-white text-[#111318] shadow-[0_8px_20px_rgba(17,19,24,0.08)]"
@@ -91,12 +95,18 @@ function CommitmentsTooltip({
                 className="h-2 w-2 shrink-0 rounded-full"
                 style={{ backgroundColor: isDark ? "#818cf8" : "#4f46e5" }}
               />
-              Cuotas tarjetas
+              Tarjetas
             </span>
             <span className="font-mono-num font-semibold">
-              {formatMoney(cuotas, currency)}
+              {formatMoney(tarjetas, currency)}
             </span>
           </div>
+          {onePay > 0 && (
+            <p className="font-mono-num pl-3.5 text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+              Cuotas {formatMoney(cuotasOnly, currency)} · 1 pago{" "}
+              {formatMoney(onePay, currency)}
+            </p>
+          )}
           <div className="flex items-center justify-between gap-4">
             <span className="flex items-center gap-1.5 text-[11px] text-[#49505b] dark:text-[#d1d5db]">
               <span
@@ -147,9 +157,12 @@ function CommitmentsTooltip({
   const itemsToRender =
     visibleItems.length > 0 ? visibleItems : payload.slice(0, 1);
 
+  const cuotasOnly = Number(row?.cuotasOnly ?? 0) || 0;
+  const onePay = Number(row?.onePay ?? 0) || 0;
+
   return (
     <div
-      className={`min-w-[190px] rounded-xl border px-3 py-2.5 text-xs ${
+      className={`min-w-[205px] rounded-xl border px-3 py-2.5 text-xs ${
         isDark
           ? "border-[#2a3446] bg-[#11161f] text-[#f3f4f6]"
           : "border-[#e2dfd6] bg-white text-[#111318] shadow-[0_8px_20px_rgba(17,19,24,0.08)]"
@@ -158,7 +171,7 @@ function CommitmentsTooltip({
       <p className="mb-1.5 font-bold">{label}</p>
       {total <= 0 ? (
         <p className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-          Sin cuotas pendientes
+          Sin consumos de tarjeta pendientes
         </p>
       ) : (
         <div className="space-y-1">
@@ -180,11 +193,17 @@ function CommitmentsTooltip({
             </div>
           ))}
           <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[#e2dfd6] pt-1.5 font-bold dark:border-[#2a3446]">
-            <span>Total</span>
+            <span>Total tarjetas</span>
             <span className="font-mono-num">
               {formatMoney(total, currency)}
             </span>
           </div>
+          {onePay > 0 && (
+            <p className="font-mono-num text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+              Cuotas {formatMoney(cuotasOnly, currency)} · 1 pago{" "}
+              {formatMoney(onePay, currency)}
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -310,6 +329,12 @@ export function ProjectionAndUsdCharts() {
         const row: Record<string, string | number> = {
           label: pt.label,
           total: displayCurrency === "USD" ? pt.totalUsd : pt.totalArs,
+          cuotasOnly:
+            displayCurrency === "USD"
+              ? (pt.cuotasOnlyUsd ?? pt.totalUsd)
+              : (pt.cuotasOnlyArs ?? pt.totalArs),
+          onePay:
+            displayCurrency === "USD" ? (pt.onePayUsd ?? 0) : (pt.onePayArs ?? 0),
         };
         for (const name of cardNames) {
           const arsVal = pt.byCard[name] ?? 0;
@@ -343,22 +368,38 @@ export function ProjectionAndUsdCharts() {
 
   const fixedChartData = useMemo(
     () =>
-      futureCommitmentsWithFixed.months.map((m) => ({
-        label: m.label,
-        cuotas: displayCurrency === "USD" ? m.cuotasUsd : m.cuotasArs,
-        fijos:
-          displayCurrency === "USD"
-            ? m.fijosAdicionalesUsd
-            : m.fijosAdicionalesArs,
-        total:
-          displayCurrency === "USD"
-            ? m.totalComprometidoUsd
-            : m.totalComprometidoArs,
-        libre:
-          displayCurrency === "USD" ? m.libreEstimadoUsd : m.libreEstimadoArs,
-        income: incomeDisplay,
-      })),
-    [futureCommitmentsWithFixed.months, displayCurrency, incomeDisplay]
+      futureCommitmentsWithFixed.months.map((m, idx) => {
+        const rawPt = futureCommitments[idx];
+        return {
+          label: m.label,
+          cuotas: displayCurrency === "USD" ? m.cuotasUsd : m.cuotasArs,
+          cuotasOnly:
+            displayCurrency === "USD"
+              ? (rawPt?.cuotasOnlyUsd ?? m.cuotasUsd)
+              : (rawPt?.cuotasOnlyArs ?? m.cuotasArs),
+          onePay:
+            displayCurrency === "USD"
+              ? (rawPt?.onePayUsd ?? 0)
+              : (rawPt?.onePayArs ?? 0),
+          fijos:
+            displayCurrency === "USD"
+              ? m.fijosAdicionalesUsd
+              : m.fijosAdicionalesArs,
+          total:
+            displayCurrency === "USD"
+              ? m.totalComprometidoUsd
+              : m.totalComprometidoArs,
+          libre:
+            displayCurrency === "USD" ? m.libreEstimadoUsd : m.libreEstimadoArs,
+          income: incomeDisplay,
+        };
+      }),
+    [
+      futureCommitmentsWithFixed.months,
+      futureCommitments,
+      displayCurrency,
+      incomeDisplay,
+    ]
   );
 
   const firstFixedMonth = fixedChartData[0] ?? null;
@@ -445,7 +486,7 @@ export function ProjectionAndUsdCharts() {
                   : "text-[#747b88] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
               }`}
             >
-              Solo cuotas
+              Solo tarjetas
             </button>
             <button
               type="button"
@@ -596,7 +637,7 @@ export function ProjectionAndUsdCharts() {
                   )}
                   <Bar
                     dataKey="cuotas"
-                    name="Cuotas tarjetas"
+                    name="Tarjetas"
                     stackId="commitments"
                     fill={isDark ? "#818cf8" : "#4f46e5"}
                     radius={[0, 0, 0, 0]}
@@ -649,7 +690,7 @@ export function ProjectionAndUsdCharts() {
                   {cardNames.length === 0 ? (
                     <Bar
                       dataKey="total"
-                      name="Sin cuotas"
+                      name="Sin consumos"
                       fill={isDark ? "#2a3446" : "#d6d3cb"}
                     />
                   ) : (

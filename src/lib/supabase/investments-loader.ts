@@ -12,12 +12,18 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getTodayIso } from "@/lib/utils";
 import type { ExchangeRate, Profile } from "@/types/finance";
 import type {
+  FairValueProfile,
   HydratedInvestmentsData,
   InvestmentAsset,
   InvestmentSettings,
   InvestmentTransaction,
+  QualityLabel,
   RetirementScenario,
   RetirementWindowMonths,
+  SavedValuation,
+  ValuationConviction,
+  ValuationMoat,
+  ValuationThesisState,
 } from "@/types/investments";
 
 function normalizeAssetRow(row: Record<string, unknown>): InvestmentAsset {
@@ -148,6 +154,103 @@ function normalizeRetirementScenarioRow(
   };
 }
 
+function normalizeValuationRow(row: Record<string, unknown>): SavedValuation {
+  const profile: FairValueProfile =
+    row.valuation_profile === "BANCO" || row.valuation_profile === "ETF"
+      ? row.valuation_profile
+      : "OPERATIVA";
+  const qualityLabel: QualityLabel =
+    row.quality_label === "ALTA" || row.quality_label === "TRAMPA"
+      ? row.quality_label
+      : "ACEPTABLE";
+  const snapJson =
+    row.fundamentals_snapshot_json &&
+    typeof row.fundamentals_snapshot_json === "object"
+      ? (row.fundamentals_snapshot_json as Record<string, unknown>)
+      : {};
+  const radarMeta =
+    snapJson._radar && typeof snapJson._radar === "object"
+      ? (snapJson._radar as Record<string, unknown>)
+      : {};
+
+  const rawRefFv =
+    row.fair_value_referencia_usd ?? radarMeta.fair_value_referencia_usd;
+  const rawRefSrc = row.referencia_fuente ?? radarMeta.referencia_fuente;
+  const rawPais = row.pais ?? radarMeta.pais;
+  const rawEstado = row.estado_tesis ?? radarMeta.estado_tesis;
+  const rawConv = row.conviccion ?? radarMeta.conviccion;
+  const rawMoat = row.moat_manual ?? radarMeta.moat_manual;
+  const rawFav =
+    row.es_favorito !== undefined ? row.es_favorito : radarMeta.es_favorito;
+
+  const estadoTesis: ValuationThesisState =
+    rawEstado === "COMPRAR" || rawEstado === "DESCARTADA" ? rawEstado : "RADAR";
+  const conviccion: ValuationConviction | null =
+    rawConv === "ALTA" || rawConv === "MEDIA" || rawConv === "BAJA"
+      ? rawConv
+      : null;
+  const moatManual: ValuationMoat | null =
+    rawMoat === "AMPLIO" || rawMoat === "ESTRECHO" || rawMoat === "NINGUNO"
+      ? rawMoat
+      : null;
+
+  return {
+    id: String(row.id),
+    user_id: row.user_id ? String(row.user_id) : undefined,
+    ticker: String(row.ticker ?? "").toUpperCase(),
+    ticker_cedear: row.ticker_cedear ? String(row.ticker_cedear).toUpperCase() : null,
+    nombre: String(row.nombre ?? ""),
+    valuation_profile: profile,
+    ratio_cedear:
+      row.ratio_cedear !== null && row.ratio_cedear !== undefined
+        ? Number(row.ratio_cedear)
+        : null,
+    sector: row.sector ? String(row.sector) : null,
+    pais: rawPais ? String(rawPais) : null,
+    moneda_analisis: String(row.moneda_analisis ?? "USD"),
+    precio_actual_usd: Number(row.precio_actual_usd) || 0,
+    fair_value_usd: Number(row.fair_value_usd) || 0,
+    fair_value_conservador_usd:
+      row.fair_value_conservador_usd !== null &&
+      row.fair_value_conservador_usd !== undefined
+        ? Number(row.fair_value_conservador_usd)
+        : null,
+    fair_value_optimista_usd:
+      row.fair_value_optimista_usd !== null &&
+      row.fair_value_optimista_usd !== undefined
+        ? Number(row.fair_value_optimista_usd)
+        : null,
+    fair_value_referencia_usd:
+      rawRefFv !== null && rawRefFv !== undefined && Number.isFinite(Number(rawRefFv))
+        ? Number(rawRefFv)
+        : null,
+    referencia_fuente: rawRefSrc ? String(rawRefSrc) : null,
+    estado_tesis: estadoTesis,
+    conviccion,
+    moat_manual: moatManual,
+    es_favorito: Boolean(rawFav),
+    margen_seguridad_pct: Number(row.margen_seguridad_pct) || 0,
+    upside_pct: Number(row.upside_pct) || 0,
+    cagr_proyectado_pct:
+      row.cagr_proyectado_pct !== null && row.cagr_proyectado_pct !== undefined
+        ? Number(row.cagr_proyectado_pct)
+        : null,
+    quality_score: Number(row.quality_score) || 0,
+    quality_label: qualityLabel,
+    inputs_json:
+      row.inputs_json && typeof row.inputs_json === "object"
+        ? (row.inputs_json as Record<string, unknown>)
+        : {},
+    fundamentals_snapshot_json: snapJson,
+    notas: row.notas ? String(row.notas) : null,
+    valuated_at: row.valuated_at
+      ? String(row.valuated_at)
+      : new Date().toISOString(),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
 export function buildEmptyInvestmentsSnapshot(): HydratedInvestmentsData {
   return {
     mode: "demo",
@@ -161,6 +264,7 @@ export function buildEmptyInvestmentsSnapshot(): HydratedInvestmentsData {
     assets: [],
     transactions: [],
     retirementScenarios: [],
+    valuations: [],
     exchangeRates: [],
     initialQuotes: {},
   };
@@ -202,6 +306,7 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     { data: assetsData },
     { data: txData },
     { data: scenariosData },
+    { data: valuationsData },
     { data: ratesData },
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
@@ -229,6 +334,12 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
       .select("*")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false })
+      .then((res) => (res.error ? { data: [] } : res)),
+    supabase
+      .from("inv_valuations")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("margen_seguridad_pct", { ascending: false })
       .then((res) => (res.error ? { data: [] } : res)),
     supabase
       .from("exchange_rates")
@@ -297,6 +408,9 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
   const retirementScenarios = (
     (scenariosData ?? []) as Array<Record<string, unknown>>
   ).map(normalizeRetirementScenarioRow);
+  const valuations = (
+    (valuationsData ?? []) as Array<Record<string, unknown>>
+  ).map(normalizeValuationRow);
   const settings = normalizeSettingsRow(
     settingsData as Record<string, unknown> | null,
     user.id
@@ -328,6 +442,7 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     assets,
     transactions,
     retirementScenarios,
+    valuations,
     exchangeRates,
     initialQuotes,
   };
