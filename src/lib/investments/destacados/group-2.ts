@@ -1,0 +1,632 @@
+import type { AdvisorFeaturedValuation } from "@/types/investments";
+
+export const FEATURED_CEDEARS_GROUP_2: AdvisorFeaturedValuation[] = [
+  {
+    tickerUsa: "AVGO",
+    tickerCedear: "AVGO",
+    ratioCedear: 39,
+    nombre: "Broadcom Inc.",
+    sector: "Semiconductores",
+    industria: "Chips de IA a Medida (XPUs), Networking y Software (VMware)",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-10-15",
+    etiquetaFecha: "Oct 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 364.0,
+
+    metodoPrincipal: "DCF (Descuento de Flujos de Caja)",
+    tasaDescuentoPct: 13.3,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 119.0,
+    fairValueBaseUsd: 214.0,
+    fairValueRangoMinUsd: 203.0,
+    fairValueRangoMaxUsd: 224.0,
+    fairValueOptimistaUsd: 368.0,
+    fairValueMorningstarUsd: 650.0,
+    consensoAnalistasUsd: 531.0,
+
+    rtp5yPrecioInformePct: 9.0,
+    rtp10yPrecioInformePct: 8.9,
+    rtp5yPrecioObjetivoPct: 11.2,
+    rtp10yPrecioObjetivoPct: 10.0,
+    dobleCheckPrecioInforme: 0,
+    dobleCheckPrecioObjetivo: 2,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "EV/EBITDA vs. historia (34,7x a USD 364 y 31,5x a USD 330 frente a media de 20,4x; reemplaza Geraldine Weiss)",
+    dividendYieldInformePct: 0.71,
+
+    veredictoInforme: "ZONA_REVISION",
+    veredictoResumen:
+      "No comprar a USD 364 (Doble Check 0/4; descuenta el escenario optimista perfecto). Zona de revisión en USD 330 donde el RTP normal alcanza 10% anual, pero sin compra automática por altísima incertidumbre.",
+    precioZonaRevisionUsd: 330.0,
+    precioObjetivoEntradaUsd: 330.0,
+    tramosEntradaUsd: [330.0, 313.5, 297.83, 282.93, 268.79],
+    intervaloTramosPct: 5,
+    precioPromedioProtocoloUsd: 298.61,
+    estrategiaSalida:
+      "Revisión en USD 330 para recalibrar demanda IA; si se arma posición de convicción Standard, salida Combinada si supera en >30% el FV Base (~USD 278) con alternativa superior.",
+    precioSalidaReferenciaUsd: 278.0,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Liderazgo dominante en diseño de aceleradores IA a medida (XPUs) para grandes hyperscalers",
+      "Infraestructura crítica de networking Ethernet para data centers",
+      "Costos de cambio elevados en software empresarial heredado de VMware",
+    ],
+    incertidumbre: "VERY_HIGH",
+    conviccion: "STANDARD",
+    clasificacionRgg: "Líder de Semiconductores IA (Precio Exigente)",
+    pesoSugeridoMinPct: 3,
+    pesoSugeridoMaxPct: 5,
+    beta: 1.54,
+
+    sintesisTesis:
+      "Broadcom combina un foso amplio, márgenes de flujo de caja superiores al 40% y liderazgo absoluto en ASICs/XPUs de inteligencia artificial. Sin embargo, a USD 364 el mercado ya descuenta nuestro escenario optimista completo (USD 368) con una dispersión de más de 3x entre escenarios (USD 119 a USD 368), obligando a exigir la zona de revisión de USD 330.",
+    puntosFuertesBull: [
+      "Foso económico amplio en diseño custom de chips de IA (Google, Meta, Anthropic/OpenAI) y networking de alta velocidad.",
+      "Márgenes de FCF por encima del 40% impulsados por la escala en semiconductores y la base recurrente de VMware.",
+      "Consenso de analistas (USD 531) y Morningstar (USD 650) ven upside significativo si la inversión de capital en IA se sostiene más allá de 2028.",
+    ],
+    riesgosClaveBear: [
+      "Valuación extremadamente exigente: MoS de -70% sobre el FV Base (USD 214) y EV/EBITDA de 34,7x vs. 20,4x histórico.",
+      "Concentración extrema en pocos hyperscalers y riesgo crediticio de clientes privados (Anthropic y OpenAI) con financiamiento de racks.",
+      "Competencia de Nvidia, MediaTek (ganó chips de Google) y diseño in-house de los propios clientes.",
+      "El 95% de las obleas depende de TSMC en Taiwán y el CEO Hock Tan (74 años) no tiene contrato escrito ni seguro de persona clave.",
+    ],
+    alertasContables:
+      "El resultado GAAP está deprimido por amortización de intangibles de VMware y la compensación en acciones (SBC ~USD 8.500M anuales, ~9,5% de ventas) absorbe buena parte de las recompras. Además, el 10-K advierte sobre ventas/alquileres de racks IA con pagos diferidos.",
+    cuandoNoComprar: [
+      "No iniciar posición mientras cotice por encima de la zona de revisión (USD 330).",
+      "Señales de meseta o recorte en el capex de IA de los grandes hyperscalers para 2027–2028.",
+      "Pérdida de generación clave de XPUs ante diseño interno o MediaTek, o caída del margen bruto debajo del 65%.",
+    ],
+    triggersMonitoreo: [
+      "Guidance de capex de los principales hyperscalers y evolución de cuentas por cobrar por racks financiados.",
+      "Margen bruto consolidado (alerta por debajo de 65%).",
+      "Anuncios formales sobre el plan de sucesión de Hock Tan.",
+    ],
+  },
+  {
+    tickerUsa: "AXP",
+    tickerCedear: "AXP",
+    ratioCedear: 15,
+    nombre: "American Express Company",
+    sector: "Financiero, Bancos & Pagos",
+    industria: "Red de Pagos Cerrada, Tarjetas Premium y Crédito al Consumo",
+    pais: "United States",
+    perfilValuacion: "BANCO",
+
+    fechaInforme: "2026-10-13",
+    etiquetaFecha: "Oct 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 309.23,
+
+    metodoPrincipal: "Ingreso Residual + DCF de Ganancias Distribuibles",
+    tasaDescuentoPct: 10.67,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 168.0,
+    fairValueBaseUsd: 225.0,
+    fairValueRangoMinUsd: 214.0,
+    fairValueRangoMaxUsd: 236.0,
+    fairValueOptimistaUsd: 281.0,
+    fairValueMorningstarUsd: 341.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 7.7,
+    rtp10yPrecioInformePct: 8.4,
+    rtp5yPrecioObjetivoPct: 14.9,
+    rtp10yPrecioObjetivoPct: 12.1,
+    dobleCheckPrecioInforme: 0,
+    dobleCheckPrecioObjetivo: 4,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: a USD 225 el yield alcanza 1,64% (= máximo del régimen post-2021, frente al 1,19% actual)",
+    dividendYieldInformePct: 1.19,
+
+    veredictoInforme: "WATCHLIST_ESPERAR",
+    veredictoResumen:
+      "Watchlist a USD 309,23 (0/4 en Doble Check, MoS -37%). Negocio excepcional con ROE del 34%; esperar el precio objetivo de USD 225 donde los cuatro métodos convergen simultáneamente.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 225.0,
+    tramosEntradaUsd: [225.0, 214.0, 203.0, 193.0, 183.0],
+    intervaloTramosPct: 5,
+    precioPromedioProtocoloUsd: 203.6,
+    estrategiaSalida:
+      "Buffett con disparador de crédito (Convicción Alta, tope 10%): mantener mientras siga el foso intacto; revisar salida si el write-off neto supera 3,5% o el CET1 cae debajo de 10% dos trimestres seguidos.",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Red cerrada (closed loop): emite tarjetas, opera la red y negocia directo con comercios",
+      "Base de clientes de alto poder adquisitivo (Millennials y Gen Z liderando el gasto) con cuotas anuales crecientes",
+      "Efecto red combinado con la mejor calidad crediticia de la industria",
+    ],
+    incertidumbre: "MEDIUM",
+    conviccion: "HIGH",
+    clasificacionRgg: "Compounder Financiero Wide Moat (En Espera)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 10,
+    beta: 1.15,
+
+    sintesisTesis:
+      "American Express combina el peaje de red de pagos (51% de margen pretax en GMNS) con emisión de crédito de máxima calidad y ROE del 34% (>3x su costo de capital de 10,67%). Sin embargo, a USD 309 cotiza 37% por encima del valor justo consolidado (USD 225); solo en torno a USD 225 se alinean ingreso residual (USD 228), DCF distribuible (USD 222) y el techo histórico de yield.",
+    puntosFuertesBull: [
+      "Foso amplio de red cerrada con la mejor calidad crediticia del sector (write-off neto de 2,0% y CET1 de 10,4%).",
+      "Renovación de tarjetas Platinum elevó la cuota promedio por tarjeta de USD 44 a USD 117 con fuerte tracción en Millennials y Gen Z.",
+      "El dividendo anual de USD 3,68 permaneció intacto incluso en 2020 y las recompras reducen acciones ~2,5% por año.",
+      "A USD 225, el PER caería a 13,7x (pisos de 2019 y 2023) y el RTP normal subiría a 14,9% (5a) y 12,1% (10a).",
+    ],
+    riesgosClaveBear: [
+      "Modelo híbrido bancario con USD 223.000M en préstamos: mucho más sensible a recesiones que Visa o Mastercard (-53% de BPA en 2020; -80% en 2008).",
+      "Crecimiento reciente de cartera en cohortes más jóvenes aún no probadas en un ciclo completo de mora.",
+      "Competencia creciente en tarjetas premium (Chase, Capital One + Discover) que encarece las recompensas.",
+      "Concentración relevante con Delta Air Lines y sensibilidad a eventual pérdida de empleos de cuello blanco por IA.",
+    ],
+    alertasContables:
+      "Los ingresos reportados varían según se incluyan o excluyan intereses y comisiones de red; la valuación utiliza ingreso residual (FV Base USD 228) y DCF distribuible (FV Base USD 222) en lugar de un DCF operativo tradicional debido a su estructura bancaria (~9x activos sobre patrimonio).",
+    cuandoNoComprar: [
+      "No comprar por encima del objetivo de USD 225 (sin margen ni RTP del 10%).",
+      "Deterioro crediticio con write-off neto > 3,5% o CET1 < 10% durante dos trimestres seguidos.",
+      "Volumen facturado creciendo por debajo del gasto de consumo en EE.UU. o pérdida del socio estratégico Delta.",
+    ],
+    triggersMonitoreo: [
+      "Ratio de write-off neto trimestral, provisiones crediticias y ratio CET1 desde el 3T26 en adelante.",
+      "Crecimiento del volumen facturado e ingresos netos por cuotas de tarjetas.",
+      "Topes regulatorios a tasas de interés o comisiones de intercambio.",
+    ],
+  },
+  {
+    tickerUsa: "BABA",
+    tickerCedear: "BABA",
+    ratioCedear: 9,
+    nombre: "Alibaba Group Holding Limited",
+    sector: "E-Commerce & Movilidad",
+    industria: "E-Commerce, Cloud Computing e Infraestructura de IA en China",
+    pais: "China",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-06-15",
+    etiquetaFecha: "Jun 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 113.5,
+
+    metodoPrincipal: "DCF (Descuento de Flujos con Prima de Riesgo China)",
+    tasaDescuentoPct: 8.63,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 119.56,
+    fairValueBaseUsd: 175.7,
+    fairValueRangoMinUsd: 166.92,
+    fairValueRangoMaxUsd: 184.49,
+    fairValueOptimistaUsd: 229.59,
+    fairValueMorningstarUsd: 258.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 14.9,
+    rtp10yPrecioInformePct: 11.7,
+    rtp5yPrecioObjetivoPct: 14.9,
+    rtp10yPrecioObjetivoPct: 11.7,
+    dobleCheckPrecioInforme: 3,
+    dobleCheckPrecioObjetivo: 3,
+    dobleCheckTotal: 3,
+    metodoCuartaCondicion:
+      "Geraldine Weiss no aplica por historial de dividendos menor a 10 años; Doble Check evaluado sobre 3 de 3 condiciones",
+    dividendYieldInformePct: 0.93,
+
+    veredictoInforme: "COMPRA_ESCALONADA",
+    veredictoResumen:
+      "Compra escalonada en USD 113,50 (3/3 Doble Check, +35% de MoS sobre FV Base USD 175,70): Wide Moat y caja neta con tope estricto de cartera del 5% por riesgo regulatorio chino y estructura VIE.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 113.5,
+    tramosEntradaUsd: [113.5, 110.1, 106.8, 103.6, 100.5],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 106.9,
+    estrategiaSalida:
+      "Combinado (Convicción Standard, tope 5%): vender si supera en >30% el FV Base (~USD 228) y existe alternativa superior, o venta inmediata si el riesgo regulatorio o de deslisting se materializa.",
+    precioSalidaReferenciaUsd: 228.0,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Efecto red masivo en Taobao y Tmall como plataforma dominante de e-commerce en China",
+      "Liderazgo #1 en infraestructura Cloud de China con pila propia (modelos Qwen + chips T-Head)",
+      "Fortaleza logística (Cainiao) y escala de datos comerciales",
+    ],
+    incertidumbre: "HIGH",
+    conviccion: "STANDARD",
+    clasificacionRgg: "Value Contrarian (Wide Moat con Riesgo Jurisdiccional)",
+    pesoSugeridoMinPct: 3,
+    pesoSugeridoMaxPct: 5,
+    beta: 0.77,
+
+    sintesisTesis:
+      "Alibaba cotiza con un margen de seguridad del 35% respecto al valor intrínseco Base (USD 175,70) —sin computar la participación en Ant Group— gracias al pesimismo sobre márgenes de corto plazo comprimidos por el capex en IA (USD 18,3B en FY26). La calidad y caja neta son excepcionales, pero el riesgo regulatorio chino, la estructura VIE y el riesgo HFCAA limitan la convicción a Standard (máximo 5%).",
+    puntosFuertesBull: [
+      "Descuento profundo: FV Base USD 175,70 (+55% upside) incluso usando WACC con prima de riesgo país China (8,63%), y FV Morningstar de USD 258.",
+      "Escenario conservador (USD 119,56) ya supera el precio de USD 113,50, entregando piso sólido y RTP normal de 14,9% (5a) y 11,7% (10a).",
+      "Alibaba Cloud acelera ingresos liderando la infraestructura de IA en China con modelos propios Qwen.",
+      "Balance con sólida caja neta y retorno disciplinado al accionista mediante recompras y dividendo anual (~USD 1,05/ADS).",
+    ],
+    riesgosClaveBear: [
+      "Competencia feroz en e-commerce doméstico por parte de PDD Holdings (Pinduoduo) y Douyin (TikTok).",
+      "Riesgo jurisdiccional estructural en China: cambios regulatorios imprevistos, estructura contractual VIE (no propiedad directa) y riesgo latente de deslisting SEC/HFCAA.",
+      "El capex masivo en IA (~USD 18,3B en FY26) llevó el FCF a terreno negativo temporalmente; si Cloud desacelera antes de rentabilizar, el múltiplo sufriría.",
+    ],
+    alertasContables:
+      "El P/E GAAP (~18x) luce más alto que el P/E normalizado Non-GAAP (14,4x sobre EPS de USD 7,86) debido a variaciones no operativas y cargos de inversión. Además, el tenedor de ADS posee derechos contractuales vía estructura VIE en Islas Caimán.",
+    cuandoNoComprar: [
+      "Nunca superar el tope del 5% de cartera ni destinarlo a perfiles conservadores.",
+      "Desaceleración simultánea de ingresos Cloud con aumento sostenido del capex en IA (destrucción de valor).",
+      "Escalada de sanciones SEC/HFCAA que amenace concretamente la negociación de los ADS o pérdida de caja en e-commerce.",
+    ],
+    triggersMonitoreo: [
+      "Recuperación gradual de márgenes hacia niveles mid-cycle desde el suelo de FY2026.",
+      "Tasa de crecimiento interanual y rentabilidad de Alibaba Cloud & AI.",
+      "Estabilidad de cuota en Taobao/Tmall frente a PDD y Douyin.",
+    ],
+  },
+  {
+    tickerUsa: "BKNG",
+    tickerCedear: "BKNG",
+    ratioCedear: 700,
+    nombre: "Booking Holdings Inc.",
+    sector: "E-Commerce & Movilidad",
+    industria: "Agencia de Viajes Online (OTA) Líder Global",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-12-11",
+    etiquetaFecha: "Dic 2026 (Act.)",
+    tieneActualizacion: true,
+    notaActualizacion:
+      "Actualización diciembre 2026 tras resultados 3T 2026 (precios post-split 25:1): el precio cayó a USD 155,47 mientras las acciones diluidas bajaron 8,7% por recompras agresivas y el FV Base subió a USD 217,98 (+28,7% MoS). Ya se encuentran activos los tramos 1 al 3.",
+    precioReferenciaInformeUsd: 155.47,
+
+    metodoPrincipal: "DCF (Descuento de Flujos de Caja)",
+    tasaDescuentoPct: 9.58,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 183.2,
+    fairValueBaseUsd: 217.98,
+    fairValueRangoMinUsd: 207.0,
+    fairValueRangoMaxUsd: 229.0,
+    fairValueOptimistaUsd: 242.33,
+    fairValueMorningstarUsd: 221.0,
+    consensoAnalistasUsd: 225.0,
+
+    rtp5yPrecioInformePct: 16.38,
+    rtp10yPrecioInformePct: 13.21,
+    rtp5yPrecioObjetivoPct: 13.62,
+    rtp10yPrecioObjetivoPct: 11.84,
+    dobleCheckPrecioInforme: 4,
+    dobleCheckPrecioObjetivo: 4,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "EV/EBITDA en 12,2x frente a ~20x histórico (mínimos de valoración de la última década)",
+    dividendYieldInformePct: 1.08,
+
+    veredictoInforme: "COMPRA_ESCALONADA",
+    veredictoResumen:
+      "Compra escalonada activa en USD 155,47 (4/4 Doble Check, +28,7% MoS sobre FV USD 217,98 y converge con Morningstar USD 221): T1–T3 ya gatillados, completar T4–T5 en caídas.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 175.0,
+    tramosEntradaUsd: [175.0, 166.25, 157.94, 150.04, 142.54],
+    intervaloTramosPct: 5,
+    precioPromedioProtocoloUsd: 158.35,
+    estrategiaSalida:
+      "Combinado (Convicción Standard, 3–7%): vender si supera en >30% el FV Base (~USD 283) y existe alternativa superior, o si agentes IA externos desintermedian las reservas directas.",
+    precioSalidaReferenciaUsd: 283.0,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Efecto red bilateral global entre millones de viajeros y hoteles/alojamientos independientes en Europa y Asia",
+      "Escala de marketing y conversión superior (tráfico directo y fidelización Genius)",
+      "Modelo asset-light con altísima conversión de flujo de caja libre y retorno vía recompras",
+    ],
+    incertidumbre: "HIGH",
+    conviccion: "STANDARD",
+    clasificacionRgg: "Plataforma Digital Wide Moat (Con Descuento)",
+    pesoSugeridoMinPct: 3,
+    pesoSugeridoMaxPct: 7,
+    beta: 1.14,
+
+    sintesisTesis:
+      "Booking Holdings demostró resiliencia operativa en 2026 (room nights +6% en 9M, EPS ajustado +17% en 3T) y redujo 8,7% su base accionaria mediante recompras, mientras el mercado castigó el precio por una guía cautelosa de 4T y dudas sobre la desintermediación por IA. Incluso bajo un escenario Conservador adverso por IA (USD 183,20), cotiza con descuento frente a USD 155,47.",
+    puntosFuertesBull: [
+      "Doble Check 4/4 limpio: FV Base USD 217,98 (+28,7% MoS) alineado casi exacto con Morningstar (USD 221) y consenso (USD 225).",
+      "Incluso el escenario Conservador con disrupción IA adversa (USD 183,20) arroja +15% de colchón sobre USD 155,47.",
+      "Los asistentes de IA de Booking convierten al doble y hasta ahora los agentes externos derivan tráfico hacia Booking.",
+      "EV/EBITDA comprimido a 12,2x (vs. 20x histórico) con RTP proyectado neto CEDEAR del 16,38% a 5 años y 13,21% a 10 años.",
+    ],
+    riesgosClaveBear: [
+      "Cargos regulatorios emergentes: provisión de USD 1.000M por litigio de la FTC contra Priceline e investigación europea bajo la Digital Services Act (DSA).",
+      "Desaceleración guiada para el 4T 2026 (room nights +1% a +3%, EBITDA ajustado plano) por contexto geopolítico en Medio Oriente.",
+      "Riesgo de largo plazo de que asistentes IA de terceros capturen el embudo superior de búsqueda turística y compriman comisiones.",
+    ],
+    alertasContables:
+      "Las cifras por acción reflejan el split 25:1 de 2026; además el resultado neto 2026 incorpora un cargo legal de USD 1.000M vinculado al proceso de la FTC sobre Priceline.",
+    cuandoNoComprar: [
+      "Desintermediación comprobada del tráfico directo de Booking por parte de buscadores y agentes de IA.",
+      "Ampliación sustancial de sanciones de la FTC o restricciones operativas graves bajo la DSA europea.",
+      "Pérdida sostenida de cuota de mercado en Europa frente a hoteles directos o Airbnb/Expedia.",
+    ],
+    triggersMonitoreo: [
+      "Crecimiento interanual de room nights y participación de reservas directas.",
+      "Resolución y monto final del acuerdo FTC/Priceline y del expediente DSA en Europa.",
+      "Ritmo neto de recompra de acciones y evolución de márgenes EBITDA.",
+    ],
+  },
+  {
+    tickerUsa: "BRK-B",
+    tickerCedear: "BRKB",
+    ratioCedear: 22,
+    nombre: "Berkshire Hathaway Inc.",
+    sector: "Financiero, Bancos & Pagos",
+    industria: "Conglomerado Diversificado, Seguros (Float), Ferrocarril, Energía e Inversiones",
+    pais: "United States",
+    perfilValuacion: "BANCO",
+
+    fechaInforme: "2026-10-16",
+    etiquetaFecha: "Oct 2026 (Act.)",
+    tieneActualizacion: true,
+    notaActualizacion:
+      "Actualización octubre 2026 post-2T 2026: Greg Abel reinició recompras por USD 4.500M en mayo-junio entre USD 476–488 (1,37x–1,40x P/BV) y Buffett pasó a presidente emérito. Al subir a USD 525,68 (1,51x P/BV, techo de 10 años), pasa a Watchlist esperando USD 470.",
+    precioReferenciaInformeUsd: 525.68,
+
+    metodoPrincipal: "Múltiplo P/BV Histórico 10a (1,38x sobre Book Value USD 348,15)",
+    tasaDescuentoPct: 10.0,
+    crecimientoTerminalPct: null,
+    fairValueConservadorUsd: 408.0,
+    fairValueBaseUsd: 481.0,
+    fairValueRangoMinUsd: 457.0,
+    fairValueRangoMaxUsd: 505.0,
+    fairValueOptimistaUsd: 638.0,
+    fairValueMorningstarUsd: 510.0,
+    consensoAnalistasUsd: 547.67,
+
+    rtp5yPrecioInformePct: 8.1,
+    rtp10yPrecioInformePct: 9.0,
+    rtp5yPrecioObjetivoPct: 10.5,
+    rtp10yPrecioObjetivoPct: 10.3,
+    dobleCheckPrecioInforme: 0,
+    dobleCheckPrecioObjetivo: 4,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "P/BV vs. media de 10 años (1,51x actual vs. 1,38x media y 1,35x a USD 470; reemplaza Geraldine Weiss por no pagar dividendo)",
+    dividendYieldInformePct: 0.0,
+
+    veredictoInforme: "WATCHLIST_ESPERAR",
+    veredictoResumen:
+      "Watchlist a USD 525,68 (P/BV 1,51x en máximo de 10 años, Doble Check 0/4). Esperar USD 470 (1,35x P/BV, por debajo del umbral de recompras del CEO Greg Abel) para iniciar 5 tramos.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 470.0,
+    tramosEntradaUsd: [470.0, 455.9, 442.22, 428.96, 416.09],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 442.63,
+    estrategiaSalida:
+      "Buffett (Convicción Alta, 8–12%): mantener como ancla defensiva y refugio asimétrico ante crisis mientras los fundamentales sigan intactos; revisar solo si P/BV > 1,8x.",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "NARROW",
+    fuentesMoat: [
+      "Float de seguros de ~USD 176B que provee financiamiento gratuito o de costo negativo permanente",
+      "Fortaleza financiera sin igual con USD 365.514M en caja e inversiones líquidas (USD 236.915M caja neta)",
+      "Diversificación de activos reales irreemplazables (ferrocarril BNSF y utilities reguladas BHE)",
+    ],
+    incertidumbre: "LOW",
+    conviccion: "HIGH",
+    clasificacionRgg: "Refugio Asimétrico / Ancla de Cartera (Watchlist)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 12,
+    beta: 0.7,
+
+    sintesisTesis:
+      "Berkshire es el mejor refugio asimétrico del universo bursátil: cuenta con USD 321.600M de exceso de caja lista para desplegarse en una crisis de mercado y un CEO alineado (Greg Abel invierte su salario anual y recompró USD 4.500M en 1,37x–1,40x P/BV). A USD 525,68 (P/BV 1,51x) cotiza sin margen de seguridad; a USD 470 (1,35x) compramos por debajo de Abel con 4/4 Doble Check.",
+    puntosFuertesBull: [
+      "Caja récord (>USD 365B brutos / USD 237B netos) convierte a Berkshire en comprador oportunista de activos en cualquier crash bursátil.",
+      "Señal clara de valor intrínseco: Greg Abel ejecutó USD 4.500M en recompras entre USD 476 y USD 488 (P/BV ~1,37x–1,40x).",
+      "Despliegue progresivo bajo Abel (Alphabet, OxyChem) y potencial mejora de márgenes operativos en BNSF (hacia ~60,1% en 2030).",
+      "Incertidumbre Low (Morningstar) y beta defensiva de 0,70 ideal para estabilizar carteras.",
+    ],
+    riesgosClaveBear: [
+      "Cotiza a 1,51x P/BV (máximo de la década) con retorno proyectado de 8,1% (5a) / 9,0% (10a) debajo del umbral de 10%.",
+      "Debilidad cíclica en seguros (GEICO con presión de combined ratio hacia 95–100% y ciclo blando en reaseguro).",
+      "Sensibilidad a bajas de tasas de interés: cada 100 pb de recorte reduce ~USD 3.600M el ingreso por intereses sobre T-Bills.",
+      "Contingencias por incendios en PacifiCorp y eventual presión vendedora gradual de acciones Clase A post-Buffett hacia filantropía.",
+    ],
+    alertasContables:
+      "El EPS GAAP incluye ganancias y pérdidas no realizadas de la cartera de acciones (+USD 323B) que distorsionan por completo el múltiplo P/E y los flujos; deben analizarse exclusivamente los Operating Earnings del 8-K y la valuación sobre Book Value per Share (USD 348,15 a junio 2026).",
+    cuandoNoComprar: [
+      "No perseguir por encima de USD 470 mientras cotice en múltiplos P/BV históricamente exigentes (1,51x).",
+      "Deterioro estructural de suscripción con combined ratio de GEICO > 100% sostenido.",
+      "Adquisición grande destructora de capital bajo la nueva conducción o caída del book value sin crisis sistémica.",
+    ],
+    triggersMonitoreo: [
+      "Precio implícito frente al Book Value por acción (~USD 352 esperado fin 2026) y volumen de recompras trimestrales.",
+      "Resultados de Operating Earnings y combined ratio del segmento asegurador en 3T 2026.",
+      "Despliegue del exceso de caja en nuevas inversiones o correcciones de mercado.",
+    ],
+  },
+  {
+    tickerUsa: "CAT",
+    tickerCedear: "CAT",
+    ratioCedear: 20,
+    nombre: "Caterpillar Inc.",
+    sector: "Industria & Defensa",
+    industria: "Maquinaria Pesada, Minería, Construcción y Turbinas de Energía",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-11-03",
+    etiquetaFecha: "Nov 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 613.62,
+
+    metodoPrincipal: "DCF (Flujos Descontados — Deuda Neta Industrial)",
+    tasaDescuentoPct: 9.82,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 246.0,
+    fairValueBaseUsd: 401.0,
+    fairValueRangoMinUsd: 381.0,
+    fairValueRangoMaxUsd: 421.0,
+    fairValueOptimistaUsd: 560.0,
+    fairValueMorningstarUsd: 760.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 5.7,
+    rtp10yPrecioInformePct: 6.3,
+    rtp5yPrecioObjetivoPct: 15.3,
+    rtp10yPrecioObjetivoPct: 11.2,
+    dobleCheckPrecioInforme: 0,
+    dobleCheckPrecioObjetivo: 3,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: dividend yield de 1,06% en mínimos de 10 años (vs. 2,11% promedio y 3,33% máximo); en USD 400 alcanza 1,63%",
+    dividendYieldInformePct: 1.06,
+
+    veredictoInforme: "ZONA_REVISION",
+    veredictoResumen:
+      "Sobrevalorada a USD 613,62 (MoS -53%, Doble Check 0/4): descuenta crecimiento ~20% anual por 5 años. Mantener si se tiene; para nuevas compras, esperar la zona de revisión de USD 400 (3/4 Doble Check).",
+    precioZonaRevisionUsd: 400.0,
+    precioObjetivoEntradaUsd: 400.0,
+    tramosEntradaUsd: [400.0, 388.0, 376.36, 365.07, 354.12],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 376.71,
+    estrategiaSalida:
+      "Combinado (Convicción Standard, 3–5%): vender si supera en >30% el FV Normal (~USD 521) y existe alternativa superior; quien ya la posee a precio actual puede mantener sin ampliar.",
+    precioSalidaReferenciaUsd: 521.0,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Red global inigualable de concesionarios independientes con altísimos costos de cambio por disponibilidad de repuestos y servicio",
+      "Marca líder mundial y base instalada masiva en minería, construcción y generación eléctrica para data centers",
+      "ROIC sostenido de ~19,6% (el doble de su WACC) con fuerte expansión del negocio recurrente de servicios",
+    ],
+    incertidumbre: "HIGH",
+    conviccion: "STANDARD",
+    clasificacionRgg: "Líder Industrial Cíclico (En Espera por Valuación)",
+    pesoSugeridoMinPct: 3,
+    pesoSugeridoMaxPct: 5,
+    beta: 0.92,
+
+    sintesisTesis:
+      "Caterpillar disfruta un boom histórico en motores y turbinas para centros de datos (backlog récord de USD 78.100M, producción vendida hasta 2029–2030) y genera un ROIC de ~20% (2x su WACC). Sin embargo, el mercado la paga a 24,1x PER (vs. 16,7x mediano) como empresa de crecimiento secular, dejando el precio (USD 613,62) por encima incluso de nuestro escenario Optimista (USD 560).",
+    puntosFuertesBull: [
+      "Generación de Energía para IA creció +30% en 3T (ventas minoristas +75%) con capacidad triplicándose y producción vendida hasta 2029–30.",
+      "Ingresos por servicios de mayor margen y baja ciclicidad creciendo desde USD 24.000M hacia la meta de USD 30.000M.",
+      "Balance industrial casi sin deuda neta (USD 3.548M industriales), 30+ años de dividendos crecientes y USD 14.900M autorizados en recompras.",
+      "Al llegar a la zona de revisión de USD 400 (-35%), todos los múltiplos históricos regresan a su mediana y el RTP supera 11–15%.",
+    ],
+    riesgosClaveBear: [
+      "Sobrevaloración pronunciada: ni el escenario Optimista (USD 560) justifica USD 613,62; volver a PER mediano (~17x) implicaría caer ~30%.",
+      "Ciclicidad inherente en construcción y minería (ventas en Asia -2%, Resource Industries bajando a 13,5% de margen).",
+      "Si los hyperscalers frenan su capex en data centers, el múltiplo de crecimiento se comprimiría rápidamente.",
+      "Costos por aranceles estimados en ~USD 2.200M durante 2026.",
+    ],
+    alertasContables:
+      "Debe separarse la deuda consolidada (USD 38.099M) de la deuda neta estrictamente industrial (USD 3.548M), ya que los pasivos de Cat Financial están cubiertos por su cartera de créditos; además, el flujo de caja libre de 2026 está inflado transitoriamente por USD 4.000M en anticipos de clientes que revertirán al entregar equipos.",
+    cuandoNoComprar: [
+      "No comprar a precios actuales por encima de USD 400 sin una actualización favorable de márgenes y backlog.",
+      "Desaceleración abrupta de pedidos en Power Generation o cancelaciones en data centers.",
+      "Contracción cíclica fuerte en construcción y minería con reversión de anticipos de clientes.",
+    ],
+    triggersMonitoreo: [
+      "Evolución trimestral del backlog (hoy USD 78.100M) y entregas de Power Generation.",
+      "Impacto neto de aranceles (~USD 2.200M) en márgenes operativos por segmento.",
+      "Re-evaluación integral de supuestos si la cotización retrocede hacia USD 400.",
+    ],
+  },
+  {
+    tickerUsa: "CL",
+    tickerCedear: "CL",
+    ratioCedear: 3,
+    nombre: "Colgate-Palmolive Company",
+    sector: "Consumo Defensivo",
+    industria: "Cuidado Bucal, Higiene Personal, Hogar y Nutrición para Mascotas",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-04-15",
+    etiquetaFecha: "Abr 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 78.0,
+
+    metodoPrincipal: "DCF (Descuento de Flujos de Caja)",
+    tasaDescuentoPct: 6.43,
+    crecimientoTerminalPct: 1.0,
+    fairValueConservadorUsd: 71.15,
+    fairValueBaseUsd: 83.44,
+    fairValueRangoMinUsd: 79.27,
+    fairValueRangoMaxUsd: 87.61,
+    fairValueOptimistaUsd: 93.12,
+    fairValueMorningstarUsd: 88.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 11.22,
+    rtp10yPrecioInformePct: 8.53,
+    rtp5yPrecioObjetivoPct: 11.22,
+    rtp10yPrecioObjetivoPct: 8.53,
+    dobleCheckPrecioInforme: 2,
+    dobleCheckPrecioObjetivo: 2,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: dividend yield de 2,72% a USD 78, pegado al máximo histórico de 10 años (2,80%)",
+    dividendYieldInformePct: 2.72,
+
+    veredictoInforme: "COMPRA_ESCALONADA",
+    veredictoResumen:
+      "Compra escalonada High Conviction (8–12%) desde USD 78: Wide Moat excepcional con ROIC de 40,88% y yield en máximo de 10 años; los tramos T4–T5 (USD 69–71) activan el Doble Check completo (>10% a 10a).",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 78.0,
+    tramosEntradaUsd: [78.0, 75.66, 73.39, 71.19, 69.05],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 73.46,
+    estrategiaSalida:
+      "Buffett (Convicción Alta, 8–12%): pilar defensivo que no se vende mientras los fundamentales estén intactos (margen bruto ~60%, ROIC > WACC); solo revisar ante M&A cara >USD 5B destructiva de valor.",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Cuota mundial del ~40% en pastas dentales con apenas 1,5% de participación para marcas blancas",
+      "Recomendación veterinaria en Hill's Prescription Diet creando un moat estructural en nutrición para mascotas",
+      "Escala de distribución global y margen bruto sostenido del ~60% (ROIC 40,88% vs. WACC 6,43%)",
+    ],
+    incertidumbre: "LOW",
+    conviccion: "HIGH",
+    clasificacionRgg: "Ancla Defensiva Wide Moat (Dividend King)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 12,
+    beta: 0.75,
+
+    sintesisTesis:
+      "Colgate-Palmolive posee una de las mayores calidades del universo bursátil (Wide Moat, incertidumbre Low, asignación de capital Exemplary y Dividend King con 55 años de aumentos), con spread ROIC-WACC de +34,5 p.p. Por su naturaleza defensiva (crecimiento 3–4%), el RTP a 10 años en USD 78 da 8,53%, pero la calidad y el yield máximo histórico (2,72%) justifican iniciar posición escalonada desde USD 78.",
+    puntosFuertesBull: [
+      "Dominio inatacable de ~40% del mercado global de dentífricos con demanda inelástica ante recesiones.",
+      "Crecimiento estructural de largo plazo en Hill's Pet Nutrition respaldado por prescripción veterinaria.",
+      "Margen bruto estable del ~60%, ROIC de 40,88% (6,4x su WACC) y 55 años consecutivos subiendo dividendos.",
+      "Precio USD 78 con +7% de MoS vs. DCF Base (USD 83,44), +11% vs. Morningstar (USD 88) y tramos T4–T5 en zona 5★ Morningstar (~USD 70).",
+    ],
+    riesgosClaveBear: [
+      "El RTP normal a 10 años en USD 78 (8,53% CEDEAR neto de 30% WT) queda debajo del corte del 10%, exigiendo USD 70–72 para completar el 4/4.",
+      "Presión de costos por aranceles y volatilidad cambiaria en mercados emergentes durante FY2026.",
+      "Payout contable GAAP de 2025 abultado al 80% por distorsiones del EPS (aunque normalizado es un saludable 52%).",
+    ],
+    alertasContables:
+      "El PER y payout ratio sobre EPS GAAP FY2025 están distorsionados por partidas puntuales; la valoración normalizada corresponde a un EPS de USD 4,05 (~19,3x a USD 78) y un payout real normalizado del 52%.",
+    cuandoNoComprar: [
+      "Deterioro sostenido del ROIC acercándose al WACC o pérdida significativa de cuota en cuidado bucal.",
+      "Adquisición grande (>USD 5.000M) pagada a múltiplos caros que destruya valor y comprometa el balance.",
+      "Compresión estructural del margen bruto por debajo del 57% sin capacidad de traslado a precios.",
+    ],
+    triggersMonitoreo: [
+      "Recuperación del crecimiento orgánico hacia el algoritmo de 3%–5% anual.",
+      "Sostenibilidad del margen bruto en ~60% frente a costos de materias primas y aranceles.",
+      "Desempeño de volumen en Hill's Pet Nutrition.",
+    ],
+  },
+];

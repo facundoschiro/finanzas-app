@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeftRight,
+  Award,
   Briefcase,
   CheckCircle2,
   LogOut,
@@ -71,28 +72,37 @@ export function InvestmentsShell({
     return () => clearInterval(id);
   }, [lastQuotesUpdatedAt]);
 
+  const isDestacados = pathname?.startsWith("/inversiones/destacados") ?? false;
   const isFairValue = pathname?.startsWith("/inversiones/fair-value") ?? false;
   const isArbitrage = pathname?.startsWith("/inversiones/arbitraje") ?? false;
   const isRetirement = pathname?.startsWith("/inversiones/retiro") ?? false;
   const isSettings = pathname?.startsWith("/inversiones/ajustes") ?? false;
   const isPortfolio =
-    !isFairValue && !isArbitrage && !isRetirement && !isSettings;
+    !isDestacados && !isFairValue && !isArbitrage && !isRetirement && !isSettings;
 
-  const pageTitle = isFairValue
-    ? "Fair Value y Calidad"
-    : isArbitrage
-      ? "Arbitraje ARS vs. D"
-      : isRetirement
-        ? "Retiro e Interés Compuesto"
-        : isSettings
-          ? "Ajustes de Inversiones"
-          : "Portfolio";
+  const pageTitle = isDestacados
+    ? "CEDEARs Destacados"
+    : isFairValue
+      ? "Fair Value y Calidad"
+      : isArbitrage
+        ? "Arbitraje ARS vs. D"
+        : isRetirement
+          ? "Retiro e Interés Compuesto"
+          : isSettings
+            ? "Ajustes de Inversiones"
+            : "Portfolio";
   const freshnessText = quotesLoading
     ? "Actualizando precios..."
     : formatRelativeMinutes(lastQuotesUpdatedAt, nowMs);
 
   const navItems = [
     { href: "/inversiones", label: "Portfolio", icon: Briefcase, active: isPortfolio },
+    {
+      href: "/inversiones/destacados",
+      label: "Destacados",
+      icon: Award,
+      active: isDestacados,
+    },
     {
       href: "/inversiones/fair-value",
       label: "Fair Value",
@@ -332,6 +342,19 @@ export function InvestmentsShell({
                 </button>
 
                 <Link
+                  href="/inversiones/retiro"
+                  aria-label="Retiro e Interés Compuesto"
+                  title="Retiro e Interés Compuesto"
+                  className={cn(
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition",
+                    isRetirement
+                      ? "border-[#111318] bg-[#111318] text-white dark:border-[#eceae3] dark:bg-[#eceae3] dark:text-[#0a0d12]"
+                      : "border-[#e2dfd6] bg-white text-[#49505b] dark:border-[#1f2735] dark:bg-[#11161f] dark:text-[#d1d5db]"
+                  )}
+                >
+                  <Target className="h-4 w-4" />
+                </Link>
+                <Link
                   href="/inversiones/ajustes"
                   aria-label="Ajustes de Inversiones"
                   className={cn(
@@ -434,21 +457,21 @@ export function InvestmentsShell({
         </Link>
 
         <Link
-          href="/inversiones/fair-value"
+          href="/inversiones/destacados"
           className={cn(
             "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
-            isFairValue
+            isDestacados
               ? "text-[#111318] dark:text-[#f3f4f6]"
               : "text-[#747b88] dark:text-[#6b7280]"
           )}
         >
-          <Scale
+          <Award
             className={cn(
               "h-4 w-4",
-              isFairValue ? "text-indigo-600 dark:text-indigo-400" : ""
+              isDestacados ? "text-indigo-600 dark:text-indigo-400" : ""
             )}
           />
-          <span>Fair Value</span>
+          <span>Destacados</span>
         </Link>
 
         <div className="flex flex-col items-center justify-end pb-0.5">
@@ -466,6 +489,24 @@ export function InvestmentsShell({
         </div>
 
         <Link
+          href="/inversiones/fair-value"
+          className={cn(
+            "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
+            isFairValue
+              ? "text-[#111318] dark:text-[#f3f4f6]"
+              : "text-[#747b88] dark:text-[#6b7280]"
+          )}
+        >
+          <Scale
+            className={cn(
+              "h-4 w-4",
+              isFairValue ? "text-indigo-600 dark:text-indigo-400" : ""
+            )}
+          />
+          <span>Fair Value</span>
+        </Link>
+
+        <Link
           href="/inversiones/arbitraje"
           className={cn(
             "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
@@ -481,24 +522,6 @@ export function InvestmentsShell({
             )}
           />
           <span>Arbitraje</span>
-        </Link>
-
-        <Link
-          href="/inversiones/retiro"
-          className={cn(
-            "flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold tracking-tight",
-            isRetirement
-              ? "text-[#111318] dark:text-[#f3f4f6]"
-              : "text-[#747b88] dark:text-[#6b7280]"
-          )}
-        >
-          <Target
-            className={cn(
-              "h-4 w-4",
-              isRetirement ? "text-indigo-600 dark:text-indigo-400" : ""
-            )}
-          />
-          <span>Retiro</span>
         </Link>
       </nav>
 

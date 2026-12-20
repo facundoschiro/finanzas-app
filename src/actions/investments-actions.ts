@@ -125,6 +125,7 @@ const TransactionInputSchema = z.object({
 
 function revalidateInvestmentsRoutes() {
   revalidatePath("/inversiones");
+  revalidatePath("/inversiones/destacados");
   revalidatePath("/inversiones/fair-value");
   revalidatePath("/inversiones/arbitraje");
   revalidatePath("/inversiones/retiro");

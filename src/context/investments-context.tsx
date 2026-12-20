@@ -65,6 +65,7 @@ export type AppTheme = "light" | "dark";
 
 export interface OperationModalPreset {
   assetId?: string;
+  catalogTicker?: string;
   tipo?: InvestmentTransactionType;
   assetClass?: InvestmentAssetClass;
   editingTransaction?: InvestmentTransaction;

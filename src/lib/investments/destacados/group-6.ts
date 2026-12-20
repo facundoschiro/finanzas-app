@@ -1,0 +1,623 @@
+import type { AdvisorFeaturedValuation } from "@/types/investments";
+
+export const FEATURED_CEDEARS_GROUP_6: AdvisorFeaturedValuation[] = [
+  {
+    tickerUsa: "ORCL",
+    tickerCedear: "ORCL",
+    ratioCedear: 3,
+    nombre: "Oracle Corporation",
+    sector: "Tecnología & Software",
+    industria: "Bases de Datos Empresariales, ERP Cloud e Infraestructura OCI para IA",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-10-01",
+    etiquetaFecha: "Oct 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 136.5,
+
+    metodoPrincipal: "DCF (Descuento de Flujos con Margen FCF Maduro al Año 10)",
+    tasaDescuentoPct: 11.36,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 55.7,
+    fairValueBaseUsd: 144.2,
+    fairValueRangoMinUsd: 137.0,
+    fairValueRangoMaxUsd: 151.0,
+    fairValueOptimistaUsd: 217.6,
+    fairValueMorningstarUsd: null,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 15.45,
+    rtp10yPrecioInformePct: 11.36,
+    rtp5yPrecioObjetivoPct: 22.86,
+    rtp10yPrecioObjetivoPct: 14.88,
+    dobleCheckPrecioInforme: 2,
+    dobleCheckPrecioObjetivo: 4,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: dividend yield de 1,46% actual sube a 2,00% en USD 100 (cerca del máximo histórico de 2,30%)",
+    dividendYieldInformePct: 1.46,
+
+    veredictoInforme: "WATCHLIST_ESPERAR",
+    veredictoResumen:
+      "Watchlist a USD 136,50 (Doble Check 2/4; MoS 5,3% insuficiente ante incertidumbre Very High y quema de caja): exigir 30% de descuento y comenzar en USD 100 en 5 tramos (4/4).",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 100.0,
+    tramosEntradaUsd: [100.0, 95.0, 90.25, 85.74, 81.45],
+    intervaloTramosPct: 5,
+    precioPromedioProtocoloUsd: 90.49,
+    estrategiaSalida:
+      "Combinado (Convicción Standard, 3–5%): vender si supera en >30% el FV Base (~USD 187) y existe alternativa superior, o ante pérdida de grado de inversión / recorte contractual de OpenAI.",
+    precioSalidaReferenciaUsd: 187.0,
+
+    moat: "NARROW",
+    fuentesMoat: [
+      "Altísimos costos de cambio en bases de datos corporativas críticas y sistemas ERP/NetSuite/Cerner (~USD 40B recurrentes)",
+      "Backlog total (RPO) récord de USD 664.000M en nube OCI impulsado por contratos de infraestructura IA",
+      "Reputación de seguridad y confiabilidad en datos de misión crítica empresarial",
+    ],
+    incertidumbre: "VERY_HIGH",
+    conviccion: "STANDARD",
+    clasificacionRgg: "Infraestructura IA Apalancada (Esperar 30% MoS)",
+    pesoSugeridoMinPct: 3,
+    pesoSugeridoMaxPct: 5,
+    beta: 1.67,
+
+    sintesisTesis:
+      "Oracle transformó su base madura de bases de datos en un jugador clave de infraestructura nube para IA (RPO de USD 664.000M), pero la expansión destruyó el flujo de caja libre actual (-USD 28.720M TTM), llevó el apalancamiento a USD 160.931M (Altman Z 1,55) y concentró más de USD 300.000M en un cliente (OpenAI). Con incertidumbre Very High se exige 30% de MoS (entrada en USD 100).",
+    puntosFuertesBull: [
+      "Backlog de USD 664.000M asegura visibilidad de demanda si logra construir e energizar los data centers contratados.",
+      "A USD 100 convergen cuatro métodos: DCF con 30,6% MoS (USD 101), modelo de margen equivalente (USD 97), Geraldine (yield 2,00%) y P/E ~15,7x.",
+      "Negocio tradicional (~USD 40B) genera caja predecible mientras el EBITDA incremental esperado en FY30 (~USD 100B) normalizaría deuda/EBITDA <2x.",
+    ],
+    riesgosClaveBear: [
+      "Riesgo de ejecución real: notificó fuerza mayor al desarrollador de Project Jupiter (2,45 GW, potencial retraso >USD 25.000M de ingresos).",
+      "Concentración extrema en OpenAI (>USD 300B del RPO) y riesgo de que el alquiler bruto de clusters de GPUs carezca de moat propio.",
+      "Balance tensionado (Altman Z 1,55), dilución activa (emitió USD 20.000M ATM en Q1 FY27) y spread ROIC–WACC prácticamente nulo (11,34% vs. 11,36%).",
+      "En el escenario Conservador el fair value se desploma a USD 55,70 (-145% vs. precio actual).",
+    ],
+    alertasContables:
+      "El flujo operativo TTM (USD 46.940M) incluye ~USD 16.000M de prepagos de clientes, mientras el FCF real cayó a -USD 28.720M por CapEx. La compensación en acciones (6,7% de ventas) más emisiones ATM implican dilución de ~2% anual los primeros cinco años.",
+    cuandoNoComprar: [
+      "No iniciar por encima de USD 100: el MoS de 5,3% a USD 136,50 es incompatible con incertidumbre Very High.",
+      "Rebaja de calificación crediticia por debajo de grado de inversión encareciendo el financiamiento de data centers.",
+      "Cancelaciones o recortes materiales de contratos de IA por parte de OpenAI o demoras crónicas en entrega de capacidad.",
+    ],
+    triggersMonitoreo: [
+      "Cumplimiento de hitos constructivos en data centers (Project Jupiter) sin nuevas notificaciones de fuerza mayor.",
+      "Preservación del grado de inversión y necesidades adicionales de emisión de equity (ATM).",
+      "Evolución del ROIC por encima del WACC (11,36%) conforme entren en producción las inversiones.",
+    ],
+  },
+  {
+    tickerUsa: "PEP",
+    tickerCedear: "PEP",
+    ratioCedear: 18,
+    nombre: "PepsiCo, Inc.",
+    sector: "Consumo Defensivo",
+    industria: "Snacks Salados (Lay's, Doritos, Quaker) y Bebidas Globales",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-06-15",
+    etiquetaFecha: "Jun 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 143.0,
+
+    metodoPrincipal: "DCF (Descuento de Flujos de Caja)",
+    tasaDescuentoPct: 7.02,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 122.64,
+    fairValueBaseUsd: 144.82,
+    fairValueRangoMinUsd: 138.0,
+    fairValueRangoMaxUsd: 152.0,
+    fairValueOptimistaUsd: 168.55,
+    fairValueMorningstarUsd: 170.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 11.73,
+    rtp10yPrecioInformePct: 10.99,
+    rtp5yPrecioObjetivoPct: 11.73,
+    rtp10yPrecioObjetivoPct: 10.99,
+    dobleCheckPrecioInforme: 4,
+    dobleCheckPrecioObjetivo: 4,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: dividend yield de 4,01% ubicado en máximo histórico de los últimos 10 años",
+    dividendYieldInformePct: 4.01,
+
+    veredictoInforme: "COMPRA_ESCALONADA",
+    veredictoResumen:
+      "Compra escalonada High Conviction (8–10% techo) en USD 143 (Fair Value): Doble Check 4/4, RTP >11%, múltiplos en banda baja y Dividend King (54 años) con yield récord del 4,01%.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 143.0,
+    tramosEntradaUsd: [143.0, 139.0, 135.0, 131.0, 127.0],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 135.0,
+    estrategiaSalida:
+      "Buffett (Convicción Alta, ancla defensiva con techo 10%): mantener mientras los fundamentales estén intactos; evaluar recorte solo ante ruptura de tesis o sobrevaluación extrema (>USD 188).",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Doble motor líder mundial: monopolio práctico de distribución en snacks salados (22% global) + portafolio de bebidas",
+      "Economías de escala en logística compartida supermercado/kiosco y poder de marca con pricing power",
+      "ROIC sostenido de ~19,6% frente a un WACC de 7,02% (+12,6 p.p. de spread creador de valor)",
+    ],
+    incertidumbre: "LOW",
+    conviccion: "HIGH",
+    clasificacionRgg: "Ancla Defensiva Wide Moat (Dividend King)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 10,
+    beta: 0.76,
+
+    sintesisTesis:
+      "PepsiCo combina la estabilidad defensiva de marcas icónicas en snacks (donde reside la mayor parte de su moat) y bebidas, con 54 años consecutivos subiendo el dividendo y ROIC casi 3x su WACC. A USD 143 cotiza prácticamente sobre nuestro FV Base (USD 144,82), pero con yield récord de 10 años (4,01%), 16% de descuento vs. Morningstar y RTP CEDEAR de ~11–12% habilitando armado escalonado.",
+    puntosFuertesBull: [
+      "Doble Check 4/4 favorable desde USD 143 con RTP CEDEAR neto de 11,73% (5a) y 10,99% (10a) para un negocio de baja incertidumbre.",
+      "Dividend King (54 años) con yield récord decenal de 4,01% (USD 5,92/año) y programa de recompras de hasta USD 10.000M.",
+      "Márgenes notablemente estables (~16% operativo, ~11–12% neto Core) respaldados por expansión internacional (~40% del negocio).",
+      "Calificación Exemplary en asignación de capital por Morningstar (~16% bajo FVE).",
+    ],
+    riesgosClaveBear: [
+      "Estancamiento de volúmenes en snacks de Norteamérica por fatiga del consumidor ante precios acumulados (requirió recortes de hasta 15% en formatos selectivos).",
+      "Margen de seguridad por DCF Base prácticamente en paridad (+1%), dejando poca holgura frente al escenario Conservador (USD 122,64).",
+      "Payout ratio elevado (~75–90% sobre EPS Core) y deuda neta/EBITDA de ~2,7x que limita velocidad de recompras.",
+    ],
+    alertasContables:
+      "El margen neto GAAP de 2025 estuvo deprimido por el deterioro (impairment) no recurrente de Rockstar; el análisis de múltiplos y payout trabaja sobre EPS Core normalizado (USD 8,14, P/E ~17,6x).",
+    cuandoNoComprar: [
+      "Deterioro permanente en cuotas de mercado o margen bruto de Frito-Lay frente a marcas privadas.",
+      "Estancamiento crónico del crecimiento orgánico por debajo del 2% sin tracción de nuevos formatos multipack/saludables.",
+      "Superar el techo estricto del 10% del portafolio reservado a esta posición.",
+    ],
+    triggersMonitoreo: [
+      "Recuperación de volumen orgánico en snacks de Norteamérica tras ajustes de precio y multipack.",
+      "Mantenimiento del crecimiento 'Core' a moneda constante entre +4% y +6%.",
+      "Disciplina en apalancamiento (Deuda Neta/EBITDA <= 2,7x) y sostenibilidad del dividendo.",
+    ],
+  },
+  {
+    tickerUsa: "PFE",
+    tickerCedear: "PFE",
+    ratioCedear: 4,
+    nombre: "Pfizer Inc.",
+    sector: "Salud & Farmacéuticas",
+    industria: "Industria Farmacéutica Global, Oncología, Vacunas y Obesidad",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-06-15",
+    etiquetaFecha: "Jun 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 24.72,
+
+    metodoPrincipal: "DCF (Flujos Descontados Normalizados post-LOE)",
+    tasaDescuentoPct: 7.16,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 19.85,
+    fairValueBaseUsd: 29.14,
+    fairValueRangoMinUsd: 27.7,
+    fairValueRangoMaxUsd: 30.6,
+    fairValueOptimistaUsd: 40.79,
+    fairValueMorningstarUsd: null,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 8.42,
+    rtp10yPrecioInformePct: 9.65,
+    rtp5yPrecioObjetivoPct: 8.42,
+    rtp10yPrecioObjetivoPct: 9.65,
+    dobleCheckPrecioInforme: 2,
+    dobleCheckPrecioObjetivo: 2,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: dividend yield de 6,88% muy próximo al máximo histórico de 10 años (~7,80%)",
+    dividendYieldInformePct: 6.88,
+
+    veredictoInforme: "COMPRA_ESCALONADA",
+    veredictoResumen:
+      "Posición táctica de 'espera paga' (Standard, peso limitado 3–5%): MoS +15% sobre FV Base USD 29,14 y dividendo de ~7% en máximos de 10 años mientras madura el pipeline oncológico post-patent cliff.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 24.72,
+    tramosEntradaUsd: [24.72, 23.98, 23.26, 22.56, 21.88],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 23.28,
+    estrategiaSalida:
+      "Combinado (Convicción Standard, 3–5%): vender si supera >30% el FV Normal (~USD 37,90) con alternativa superior, o salida inmediata si el FCF cae debajo de USD 9.000M amenazando un recorte del dividendo.",
+    precioSalidaReferenciaUsd: 37.9,
+
+    moat: "NARROW",
+    fuentesMoat: [
+      "Cartera diversificada global de fármacos patentados y vacunas complejas de replicar (demanda inelástica)",
+      "Nueva plataforma de oncología (Seagen/ADC) y obesidad (Metsera) orientada a reconstruir ingresos post-2028",
+      "Programa de ahorro de costos por USD 7.200M protegiendo generación de caja durante el valle de patentes",
+    ],
+    incertidumbre: "MEDIUM",
+    conviccion: "STANDARD",
+    clasificacionRgg: "Farmacéutica Value / Renta Paga (Standard 3–5%)",
+    pesoSugeridoMinPct: 3,
+    pesoSugeridoMaxPct: 5,
+    beta: 0.65,
+
+    sintesisTesis:
+      "Pfizer atraviesa una ola de vencimientos de patentes (2026–2028) que ya se refleja en el castigo extremo de su cotización (~8,5x P/E ajustado fwd y yield de ~6,9%, en techo decenal). Nuestro DCF Base vale USD 29,14 (+15% MoS); la tesis no busca apreciación explosiva (RTP <10%) sino cobrar el dividendo (~7%) como renta de espera mientras desapalanca e integra Seagen.",
+    puntosFuertesBull: [
+      "Valoración deprimida con +15% MoS sobre FV Base (USD 29,14), P/E ajustado de ~8,5x y yield de 6,88% en zona de compra Geraldine Weiss.",
+      "Fallos legales favorables en Vyndamax y Comirnaty (patente extendida a 2031) dieron oxígeno crítico para defender el dividendo.",
+      "Opcionalidad alcista (FV Optimista USD 40,79) si el pipeline de oncología/ADC (Seagen) y obesidad (Metsera) acelera hacia 2029–2030.",
+    ],
+    riesgosClaveBear: [
+      "Riesgo central: el FCF de 2025 (USD 9.075M) cubrió con lo justo los dividendos pagados (USD 9.771M); un recorte convertiría la espera en trampa de valor.",
+      "Contracción de ingresos estimada de USD 62,6B a ~USD 55,3B hacia 2028 por vencimientos de patentes (LOE) y ausencia de recompras durante el desapalancamiento.",
+      "Erosión de precios por PBMs, reformas IRA/MFN en EE.UU. y menor confianza pública/regulatoria en vacunas.",
+    ],
+    alertasContables:
+      "Los múltiplos GAAP (P/E >70x en trimestres con cargos y payout contable >126%) están severamente distorsionados por amortizaciones no monetarias de intangibles (~USD 4.800M/año de Seagen/Biohaven) y writedowns (~USD 4.940M en 2025). Analizar sobre EPS ajustado (USD 2,80–3,00) y FCF.",
+    cuandoNoComprar: [
+      "Caída sostenida del Free Cash Flow anual por debajo de USD 9.000M sin recuperación visible en cobertura.",
+      "Aumento del apalancamiento por encima de 2,8x en lugar del desapalancamiento comprometido.",
+      "Fracasos clínicos en Fase 3 del pipeline acelerado de Seagen o Metsera que eliminen el rebote post-2029.",
+    ],
+    triggersMonitoreo: [
+      "Cobertura trimestral de dividendos sobre Free Cash Flow libre y avance del de-levering.",
+      "Avances clínicos regulatorios del pipeline oncológico de Seagen y cartera de obesidad (Metsera).",
+      "Evolución de ventas en productos recién lanzados y estabilidad del segmento de vacunas.",
+    ],
+  },
+  {
+    tickerUsa: "PG",
+    tickerCedear: "PG",
+    ratioCedear: 15,
+    nombre: "The Procter & Gamble Company",
+    sector: "Consumo Defensivo",
+    industria: "Productos de Cuidado del Hogar, Higiene Personal y Consumo Masivo",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-04-15",
+    etiquetaFecha: "Abr 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 143.0,
+
+    metodoPrincipal: "DCF (Descuento de Flujos de Caja)",
+    tasaDescuentoPct: 6.5,
+    crecimientoTerminalPct: 1.5,
+    fairValueConservadorUsd: 135.0,
+    fairValueBaseUsd: 160.0,
+    fairValueRangoMinUsd: 155.0,
+    fairValueRangoMaxUsd: 165.0,
+    fairValueOptimistaUsd: 182.5,
+    fairValueMorningstarUsd: null,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 8.5,
+    rtp10yPrecioInformePct: 9.5,
+    rtp5yPrecioObjetivoPct: 8.5,
+    rtp10yPrecioObjetivoPct: 9.5,
+    dobleCheckPrecioInforme: 3,
+    dobleCheckPrecioObjetivo: 3,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: yield de 2,96% por encima del promedio histórico (~2,6%) acercándose al techo del canal (~3,2%)",
+    dividendYieldInformePct: 2.96,
+
+    veredictoInforme: "COMPRA_ESCALONADA",
+    veredictoResumen:
+      "Compra escalonada High Conviction (8–12%) desde USD 143: Wide Moat centenario (Dividend King 70 años) con múltiplos 9–13% bajo sus medias de 5 años y descuento moderado (+8% a +15% MoS) frente a FV ~USD 160.",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 143.0,
+    tramosEntradaUsd: [143.0, 138.7, 134.5, 130.5, 126.6],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 134.66,
+    estrategiaSalida:
+      "Buffett (Convicción Alta, 8–12%): mantener por décadas mientras los fundamentales estén intactos; evaluar recorte solo si supera >30% el FV Base (~USD 208) con alternativa claramente superior.",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Portafolio de marcas líderes cotidianas (Tide, Pampers, Gillette) con probado pricing power (>50% margen bruto)",
+      "Economías de escala en distribución en +70 países sirviendo a ~5.000 millones de consumidores",
+      "ROIC sostenido de 17%–22% generando un spread positivo de 9 a 14 p.p. sobre su WACC (~6,5%)",
+    ],
+    incertidumbre: "LOW",
+    conviccion: "HIGH",
+    clasificacionRgg: "Ancla Defensiva Wide Moat (Dividend King 70a)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 12,
+    beta: 0.38,
+
+    sintesisTesis:
+      "Procter & Gamble representa la cúspide defensiva del consumo masivo global (70 años subiendo el dividendo, balance sólido 1,07x Deuda Neta/EBITDA y Altman 5,62). A USD 143 los múltiplos cotizan con 9–13% de descuento sobre su media de 5 años por headwinds transitorios (aranceles por USD 1.000M, debilidad en China y relevo de CEO), habilitando entrada escalonada High Conviction.",
+    puntosFuertesBull: [
+      "Márgenes brutos (~51%) y operativos (>22%) líderes en su categoría con programa de productividad de USD 1.500M anuales.",
+      "70 años de dividendos crecientes (payout ~70% sobre FCF) combinados con ~1% de recompras financiadas 100% con caja genuina.",
+      "Descuento del 8–15% sobre valor intrínseco Base (USD 155–165) y beta ultra defensiva de 0,38.",
+    ],
+    riesgosClaveBear: [
+      "Presión arancelaria estimada en ~USD 1.000M pretax en FY2026 si el consumidor rechaza nuevos traslados a precios.",
+      "Avance gradual de marcas privadas (Walmart, Costco, Amazon) y persistente debilidad de SK-II/belleza en China.",
+      "RTP normal en escenario Base (~9–10%) queda justo en el umbral del 10%, requiriendo promediar en los tramos inferiores (USD 130–138) para superar holgadamente.",
+    ],
+    alertasContables:
+      "No presenta distorsiones significativas de balance (P/B histórico 10a luce más alto por menor equity pasado; comparar contra promedios de últimos 5 años). Conviene seguir los traslados arancelarios y la estabilización del volumen vs. precio.",
+    cuandoNoComprar: [
+      "No perseguir por encima de USD 143 si rebota antes de ejecutar tramos posteriores.",
+      "Pérdida sostenida de cuota de mercado en Fabric & Home Care (36% de ventas) ante marcas blancas.",
+      "Compresión duradera de márgenes operativos debajo del 20% por incapacidad de traslado de aranceles.",
+    ],
+    triggersMonitoreo: [
+      "Recuperación de crecimiento orgánico por volumen (+2%–3%) sin sacrificar precios.",
+      "Transición estratégica bajo el nuevo CEO Shailesh Jejurikar.",
+      "Estabilización de ventas en China y compensación del impacto arancelario vía productividad.",
+    ],
+  },
+  {
+    tickerUsa: "RACE",
+    tickerCedear: "RACE",
+    ratioCedear: 83,
+    nombre: "Ferrari N.V.",
+    sector: "Consumo Discrecional & Lujo",
+    industria: "Automóviles Deportivos de Lujo Extremo y Marca Global",
+    pais: "Netherlands",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-05-31",
+    etiquetaFecha: "May 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 340.0,
+
+    metodoPrincipal: "DCF en EUR (Bund 2,97% + spot EUR/USD 1,162)",
+    tasaDescuentoPct: 7.15,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 290.5,
+    fairValueBaseUsd: 329.0,
+    fairValueRangoMinUsd: 313.0,
+    fairValueRangoMaxUsd: 345.0,
+    fairValueOptimistaUsd: 370.7,
+    fairValueMorningstarUsd: null,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 8.8,
+    rtp10yPrecioInformePct: 7.9,
+    rtp5yPrecioObjetivoPct: 10.8,
+    rtp10yPrecioObjetivoPct: 9.4,
+    dobleCheckPrecioInforme: 2,
+    dobleCheckPrecioObjetivo: 3,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss y múltiplos históricos en EUR: múltiplo en parte baja de banda histórica y yield 1,23% (1,28% a Fair Value)",
+    dividendYieldInformePct: 1.23,
+
+    veredictoInforme: "WATCHLIST_ESPERAR",
+    veredictoResumen:
+      "EN PUERTAS — Watchlist a USD 340 (€295, apenas +4% sobre el Fair Value): esperar leve retroceso al Fair Value Base de €283 (≈USD 329) para iniciar compra escalonada High Conviction (8–12%).",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 329.0,
+    tramosEntradaUsd: [329.0, 320.0, 310.0, 301.0, 292.0],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 310.4,
+    estrategiaSalida:
+      "Buffett (Convicción Alta, 8–12%): mantener a largo plazo mientras el moat de marca, el order book y el ROIC (~22%) sigan intactos; revisar solo si el eléctrico Luce destruye estructuralmente márgenes/ROIC.",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Poder de fijación de precios puro de casa de lujo (margen bruto ~50%, precio medio €524.000/auto, producción topada por diseño)",
+      "Fidelidad inédita (65%–84% de ventas a clientes existentes) y order book cubierto hasta fin de 2027",
+      "ROIC del 22,3% (>3x su WACC en euros de 7,15%) respaldado por personalizaciones (~20% de ingresos)",
+    ],
+    incertidumbre: "LOW",
+    conviccion: "HIGH",
+    clasificacionRgg: "Lujo Extremo Wide Moat (En Puertas €283 / USD 329)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 12,
+    beta: 0.59,
+
+    sintesisTesis:
+      "Ferrari es económicamente una casa de lujo de bajísima ciclicidad (beta 0,59) más que una automotriz: limita la producción deliberadamente para proteger su pricing power y tiene pedidos tomados hasta fines de 2027. A €295 (ADR NYSE USD 340) cotiza apenas 4% por encima de su Fair Value Base (€283 ≈ USD 329); disciplina obliga a esperar €283 para activar los 5 tramos.",
+    puntosFuertesBull: [
+      "A apenas 4% de su punto de entrada óptima (USD 329 / €283), con múltiplos relativos (PER ~31,5x y P/OCF ~21x) en piso histórico.",
+      "Programa de recompra de €3.500M hasta 2030 sumado a cancelación de acciones en tesorería y FCF margin mayor al margen neto.",
+      "Baja exposición relativa a China frente a pares de lujo europeos (LVMH/Kering) y potencial expansión demográfica con el modelo Luce 4 puertas.",
+    ],
+    riesgosClaveBear: [
+      "Incertidumbre abierta con el primer eléctrico 'Luce' (€550.000, entregas 4T26): alto gasto de I+D podría comprimir ROIC y diluir exclusividad.",
+      "Crecimiento futuro casi 100% dependiente de subas de precio y mix (capacidad limitada a ~15.000 unidades).",
+      "RTP normal a 10 años en Fair Value (€283) rinde 9,4% anual (apenas debajo del 10%, compensado por la excepcional durabilidad del moat).",
+    ],
+    alertasContables:
+      "La compañía reporta en euros (WACC 7,15% armado con Bund alemán 10Y a 2,97%), convertidos a USD 329 al tipo de cambio EUR/USD de 1,162; además, las distribuciones de dividendos están sujetas a retención neerlandesa.",
+    cuandoNoComprar: [
+      "No iniciar por encima de USD 329 (€283): esperar ese pequeño retroceso del 4% por disciplina.",
+      "Evidencia en 2027 de que el eléctrico Luce comprime estructuralmente el ROIC o daña la exclusividad/reventa de la marca.",
+      "Expansión desmedida de volúmenes que rompa el equilibrio histórico entre escasez y poder de precio.",
+    ],
+    triggersMonitoreo: [
+      "Primeras métricas de adopción, personalización y margen del Ferrari Luce hacia fines de 2026 y 2027.",
+      "Sostenimiento del margen bruto ~50%, ROIC >20% y crecimiento de personalizaciones.",
+      "Evolución del tipo de cambio EUR/USD y cotización en Milán hacia €283.",
+    ],
+  },
+  {
+    tickerUsa: "O",
+    tickerCedear: "O",
+    ratioCedear: 13,
+    nombre: "Realty Income Corporation",
+    sector: "Real Estate (REIT)",
+    industria: "REIT Comercial Triple-Net de Inmuebles Minoristas e Industriales",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-05-14",
+    etiquetaFecha: "May 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 61.96,
+
+    metodoPrincipal: "Consolidación P/AFFO + Bandas Geraldine Weiss + NAV Inmobiliario",
+    tasaDescuentoPct: 7.2,
+    crecimientoTerminalPct: null,
+    fairValueConservadorUsd: 54.0,
+    fairValueBaseUsd: 60.0,
+    fairValueRangoMinUsd: 57.0,
+    fairValueRangoMaxUsd: 63.0,
+    fairValueOptimistaUsd: 69.0,
+    fairValueMorningstarUsd: 71.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: null,
+    rtp10yPrecioInformePct: null,
+    rtp5yPrecioObjetivoPct: null,
+    rtp10yPrecioObjetivoPct: null,
+    dobleCheckPrecioInforme: 1,
+    dobleCheckPrecioObjetivo: 2,
+    dobleCheckTotal: 2,
+    metodoCuartaCondicion:
+      "Doble Check REIT de 2 condiciones (P/AFFO + Geraldine Weiss): a USD 61,96 el yield de 5,31% es neutro; en USD 54 sube a 6,01% (= media 10a)",
+    dividendYieldInformePct: 5.31,
+
+    veredictoInforme: "WATCHLIST_ESPERAR",
+    veredictoResumen:
+      "Watch/Hold a USD 61,96 (levemente sobre FV Base USD 60; Doble Check REIT 1/2): no iniciar a estos precios. Esperar la zona USD 54–56 (convicción Low, peso 3% y salida Graham en USD 66–70).",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 54.0,
+    tramosEntradaUsd: [54.0, 52.38, 50.81, 49.28, 47.81],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 50.86,
+    estrategiaSalida:
+      "Graham (Convicción Low, 3%): no es acción para mantener indefinidamente; liquidar al alcanzar zona USD 66–70 (FV Base + 10%–15%) o si el spread cap rate vs. deuda cae debajo de 200 pb.",
+    precioSalidaReferenciaUsd: 66.0,
+
+    moat: "NONE",
+    fuentesMoat: [
+      "Sin moat económico estructural (Morningstar: No Moat; los locales genéricos carecen de ventaja competitiva intrínseca)",
+      "Compensado por excelente disciplina gerencial (Capital Allocation Exemplary), rating crediticio A-/A3 y contratos triple-net",
+      "670 dividendos mensuales consecutivos (+31 años de aumentos) cubiertos al ~72% del AFFO",
+    ],
+    incertidumbre: "LOW",
+    conviccion: "LOW",
+    clasificacionRgg: "Renta Mensual Triple-Net (Low Conviction / Salida Graham)",
+    pesoSugeridoMinPct: 1,
+    pesoSugeridoMaxPct: 3,
+    beta: 0.9,
+
+    sintesisTesis:
+      "Realty Income ('The Monthly Dividend Company') destaca por su solidez balanceada (rating A-/A3) y dividendo mensual del 5,31%, pero carece de moat económico (ROIC ajustado ~6,8% apenas empata con el WACC de ~7,2%) y depende de emitir nuevas acciones (+253% en 10 años) para crecer. Al cotizar por encima de su FV consolidado (USD 60), corresponde esperar USD 54–56 y gestionar con venta Graham.",
+    puntosFuertesBull: [
+      "Payout cómodo (~72% del AFFO guidance USD 4,41–4,44/acc) con USD 3.900M de liquidez y spreads recientes de adquisiciones atractivos (cap rates ~7,1% vs. deuda 3,5%).",
+      "NAV inmobiliario de Morningstar (USD 71) y estimado propio (USD 69) se ubican por encima del precio actual.",
+      "Al retroceder a USD 54 convergen FV Bear (USD 54), promedio 10a de yield Geraldine (6,01%) y P/AFFO de 12,2x debajo de mediana.",
+    ],
+    riesgosClaveBear: [
+      "Sin moat económico y ROIC total prácticamente igual al costo de capital: no es un compounder de largo plazo.",
+      "Dilución estructural permanente (las acciones pasaron de 260M a 919M) obligada por repartir 90% de utilidades como REIT.",
+      "Alta sensibilidad a tasas de interés largas si encarecen la refinanciación y comprimen el spread cap rate vs. deuda (<200 pb).",
+    ],
+    alertasContables:
+      "El DCF clásico (USD 83,47) y el EPS GAAP sobrestiman o distorsionan el valor de un REIT por depreciaciones no monetarias y dilución constante; deben evaluarse estrictamente FFO/AFFO (guidance 2026 USD 4,41–4,44), NAV y bandas de dividend yield.",
+    cuandoNoComprar: [
+      "No iniciar compras por encima de USD 54–56 ni superar el 3% del portafolio.",
+      "Compresión del spread entre cap rates de nuevas compras y costo de deuda por debajo de 200 puntos básicos.",
+      "Pérdida de acceso económico al mercado de capitales o deterioro crediticio debajo de A-.",
+    ],
+    triggersMonitoreo: [
+      "Spreads obtenidos sobre el costo de capital en los USD 9.500M de adquisiciones previstas para 2026.",
+      "Evolución del AFFO por acción (objetivo +3%–3,7%) frente a dilución de capital.",
+      "Nivel de tasas largas en EE.UU. y Europa.",
+    ],
+  },
+  {
+    tickerUsa: "SPGI",
+    tickerCedear: "SPGI",
+    ratioCedear: 45,
+    nombre: "S&P Global Inc.",
+    sector: "Financiero, Bancos & Pagos",
+    industria: "Calificaciones Crediticias, Índices Financieros (S&P 500) y Benchmarks Platts",
+    pais: "United States",
+    perfilValuacion: "OPERATIVA",
+
+    fechaInforme: "2026-06-15",
+    etiquetaFecha: "Jun 2026",
+    tieneActualizacion: false,
+    notaActualizacion: null,
+    precioReferenciaInformeUsd: 414.0,
+
+    metodoPrincipal: "DCF (Descuento de Flujos de Caja Ajustados)",
+    tasaDescuentoPct: 8.1,
+    crecimientoTerminalPct: 2.0,
+    fairValueConservadorUsd: 331.5,
+    fairValueBaseUsd: 386.0,
+    fairValueRangoMinUsd: 367.0,
+    fairValueRangoMaxUsd: 405.0,
+    fairValueOptimistaUsd: 458.0,
+    fairValueMorningstarUsd: 530.0,
+    consensoAnalistasUsd: null,
+
+    rtp5yPrecioInformePct: 10.59,
+    rtp10yPrecioInformePct: 9.57,
+    rtp5yPrecioObjetivoPct: 11.92,
+    rtp10yPrecioObjetivoPct: 10.23,
+    dobleCheckPrecioInforme: 1,
+    dobleCheckPrecioObjetivo: 3,
+    dobleCheckTotal: 4,
+    metodoCuartaCondicion:
+      "Geraldine Weiss: yield actual 0,94% (0,99% a USD 390) en banda media-cara frente a 1,58% máx., explicado por prioridad hacia recompras",
+    dividendYieldInformePct: 0.94,
+
+    veredictoInforme: "WATCHLIST_ESPERAR",
+    veredictoResumen:
+      "Watchlist a USD 414 (apenas +7% sobre FV Base USD 386; Doble Check 1/4): negocio excepcional con 68% de ingresos en monopolios/oligopolios irreemplazables. Esperar retroceso del 6% hasta USD 390 (3/4, High Conviction 8–12%).",
+    precioZonaRevisionUsd: null,
+    precioObjetivoEntradaUsd: 390.0,
+    tramosEntradaUsd: [390.0, 378.3, 366.95, 355.94, 345.26],
+    intervaloTramosPct: 3,
+    precioPromedioProtocoloUsd: 367.29,
+    estrategiaSalida:
+      "Buffett (Convicción Alta, 8–12%): mantener de por vida mientras las barreras regulatorias en Ratings, Indices y Platts permanezcan intactas.",
+    precioSalidaReferenciaUsd: null,
+
+    moat: "WIDE",
+    fuentesMoat: [
+      "Oligopolio regulatorio en calificaciones crediticias (NRSRO SEC) con poder de precio sostenido (+3–4% anual por 20 años)",
+      "Efecto red universal en benchmarks financieros (S&P 500, Dow Jones) y commodities energéticos (Platts)",
+      "Asignación de capital Exemplary retornando ~100% del FCF mediante recompras agresivas y dividendos",
+    ],
+    incertidumbre: "MEDIUM",
+    conviccion: "HIGH",
+    clasificacionRgg: "Infraestructura Financiera Wide Moat (Esperar USD 390)",
+    pesoSugeridoMinPct: 8,
+    pesoSugeridoMaxPct: 12,
+    beta: 0.8,
+
+    sintesisTesis:
+      "S&P Global cobra un peaje global en cada emisión de deuda corporativa, cada ETF pasivo sobre el S&P 500 y cada contrato petrolero referenciado a Platts (con ROIC recuperándose hacia 10,76% > 8,10% WACC tras absorber IHS Markit). Cotiza en mínimos de 8 años por P/S, pero a USD 414 el DCF exige el escenario Optimista: esperamos apenas un 6% hasta USD 390.",
+    puntosFuertesBull: [
+      "Atributo único de poder de precios: tarifa en Ratings pasó de 4,25 pb (2007) a 8,35 pb (2026) sin pérdida de clientes.",
+      "Elevó meta de retorno al accionista a ~100% del FCF (~USD 5.900M+ FCF ajustado) con deuda escalonada hasta 2062 a tasas bajas.",
+      "Múltiplos actuales P/E (26,5x, -20% vs. media) y P/FCF (22,4x, -21%) en zona atractiva y spin-off de Mobility en curso mejorando foco.",
+      "A USD 390 iguala el FV Base (~USD 386), cotiza 26% debajo de Morningstar (USD 530) y el RTP CEDEAR supera el 10% en 5 y 10 años (11,9% / 10,2%).",
+    ],
+    riesgosClaveBear: [
+      "A USD 414 cotiza +7% sobre el FV Base RGG y falla el RTP a 10 años (9,57%), cayendo a 1/4 en el Doble Check.",
+      "Segmento Market Intelligence (~32% del grupo) posee solo moat estrecho y enfrenta competencia de Bloomberg/LSEG y posible erosión de la IA.",
+      "Ciclicidad de emisiones de deuda corporativa en Ratings y crecimiento del mercado de crédito privado sin calificación pública.",
+    ],
+    alertasContables:
+      "El margen operativo GAAP (42,2%) subestima el margen económico real (>50% ajustado) debido a amortizaciones no monetarias de intangibles derivados de la megafusión con IHS Markit. Además, para tenedores de CEDEAR, el spin-off de Mobility previsto en 2026 se liquidará en efectivo.",
+    cuandoNoComprar: [
+      "No iniciar por encima de USD 390 manteniendo la disciplina del corte del 10% en el RTP a 10 años.",
+      "Pérdida del estatus regulatorio NRSRO o desintermediación masiva en calificaciones de deuda corporativa por crédito privado.",
+      "Deterioro agresivo de Market Intelligence sin mejora compensatoria tras escisión de Mobility.",
+    ],
+    triggersMonitoreo: [
+      "Volumen global de emisiones de deuda corporativa (driver cíclico de Ratings).",
+      "Evolución del ROIC expandiéndose por encima del WACC (8,10%).",
+      "Desempeño competitivo de Market Intelligence ante herramientas de IA y cierre del spin-off de Mobility.",
+    ],
+  },
+];

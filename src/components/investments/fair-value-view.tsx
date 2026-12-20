@@ -296,7 +296,7 @@ function ValuationThermometer({
   );
 }
 
-export function FairValueView() {
+export function FairValueView({ initialTicker }: { initialTicker?: string }) {
   const {
     assets,
     portfolioSummary,
@@ -595,8 +595,17 @@ export function FairValueView() {
     [applySavedRadarMeta, applySnapshotDefaults, quickOptions, valuations]
   );
 
-  // Cargar activo inicial (última valuación guardada o MELI)
+  // Cargar activo inicial (parámetro URL ?ticker=, última valuación guardada o MELI)
   useEffect(() => {
+    const requested = initialTicker?.trim().toUpperCase();
+    if (requested) {
+      const savedMatch = valuations.find(
+        (v) => v.ticker.toUpperCase() === requested
+      );
+      void fetchFundamentals(requested, false, savedMatch);
+      return;
+    }
+
     const initial = valuations[0];
     if (initial) {
       void fetchFundamentals(initial.ticker, false, initial);
@@ -604,7 +613,7 @@ export function FairValueView() {
       void fetchFundamentals("MELI", false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialTicker]);
 
   const opResult = useMemo(
     () => (opInputs ? calculateOperativeValuation(opInputs) : null),

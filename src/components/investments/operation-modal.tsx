@@ -202,6 +202,68 @@ export function OperationModal() {
       }
     }
 
+    if (operationPreset?.catalogTicker) {
+      const needle = operationPreset.catalogTicker.trim().toUpperCase();
+      const needleNoDash = needle.replace(/[-.]/g, "");
+      const existing = assets.find((a) => {
+        const t = a.ticker.toUpperCase();
+        const u = a.ticker_usa?.toUpperCase() ?? "";
+        return (
+          t === needle ||
+          u === needle ||
+          (u.length > 0 && u.replace(/[-.]/g, "") === needleNoDash)
+        );
+      });
+      if (existing) {
+        setChoice({ kind: "existing", asset: existing });
+        setSearchQuery(existing.ticker);
+        const meta = ASSET_CLASS_META[existing.asset_class];
+        const defaultFxTipo =
+          existing.asset_class === "CRIPTO"
+            ? "CRIPTO"
+            : existing.asset_class === "CEDEAR" || existing.asset_class === "ETF"
+              ? settings.dolar_referencia
+              : meta.defaultFxType;
+        setMoneda(existing.moneda_cotizacion);
+        setFxTipo(defaultFxTipo);
+        const rateKey =
+          defaultFxTipo === "USD_DIRECTO" || defaultFxTipo === "MANUAL"
+            ? settings.dolar_referencia
+            : defaultFxTipo;
+        setFxRate(String(latestRatesMap[rateKey] || latestRatesMap.CCL));
+        return;
+      }
+
+      const seed = POPULAR_ASSETS_CATALOG.find((s) => {
+        const t = s.ticker.toUpperCase();
+        const u = s.ticker_usa?.toUpperCase() ?? "";
+        return (
+          t === needle ||
+          u === needle ||
+          (u.length > 0 && u.replace(/[-.]/g, "") === needleNoDash)
+        );
+      });
+      if (seed) {
+        setChoice({ kind: "catalog", seed });
+        setSearchQuery(seed.ticker);
+        const meta = ASSET_CLASS_META[seed.asset_class];
+        const defaultFxTipo =
+          seed.asset_class === "CRIPTO"
+            ? "CRIPTO"
+            : seed.asset_class === "CEDEAR" || seed.asset_class === "ETF"
+              ? settings.dolar_referencia
+              : meta.defaultFxType;
+        setMoneda(seed.moneda_cotizacion ?? meta.defaultCurrency);
+        setFxTipo(defaultFxTipo);
+        const rateKey =
+          defaultFxTipo === "USD_DIRECTO" || defaultFxTipo === "MANUAL"
+            ? settings.dolar_referencia
+            : defaultFxTipo;
+        setFxRate(String(latestRatesMap[rateKey] || latestRatesMap.CCL));
+        return;
+      }
+    }
+
     const presetClass = operationPreset?.assetClass;
     setChoice(null);
     setSearchQuery("");

@@ -58,7 +58,21 @@ function parseNum(raw: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-export function ArbitrageView() {
+function findOptionByTicker(
+  options: ArbitrageInstrumentOption[],
+  ticker: string | undefined
+): ArbitrageInstrumentOption | undefined {
+  const target = ticker?.trim().toUpperCase();
+  if (!target) return undefined;
+  return options.find(
+    (opt) =>
+      opt.key.toUpperCase() === target ||
+      opt.ticker.toUpperCase() === target ||
+      (opt.tickerUsa && opt.tickerUsa.toUpperCase() === target)
+  );
+}
+
+export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
   const { assets, settings, latestRatesMap } = useInvestments();
 
   const defaultFeePct = useMemo(
@@ -121,9 +135,17 @@ export function ArbitrageView() {
     "ALL"
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedKey, setSelectedKey] = useState<string>(
-    () => instrumentOptions[0]?.key ?? "AAPL"
-  );
+  const [selectedKey, setSelectedKey] = useState<string>(() => {
+    const matched = findOptionByTicker(instrumentOptions, initialTicker);
+    return matched?.key ?? instrumentOptions[0]?.key ?? "AAPL";
+  });
+
+  useEffect(() => {
+    const matched = findOptionByTicker(instrumentOptions, initialTicker);
+    if (matched) {
+      setSelectedKey(matched.key);
+    }
+  }, [initialTicker, instrumentOptions]);
   const [side, setSide] = useState<ArbitrageSide>("COMPRA");
   const [inputMode, setInputMode] = useState<ArbitrageInputMode>("MONTO_USD");
   const [amountStr, setAmountStr] = useState("1000");

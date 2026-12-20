@@ -1134,7 +1134,7 @@ export async function fetchLiveTickerPrices(params: {
     }
   }
 
-  const CONCURRENCY = 6;
+  const CONCURRENCY = 10;
   for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
     const batch = toFetch.slice(i, i + CONCURRENCY);
     const settled = await Promise.allSettled(

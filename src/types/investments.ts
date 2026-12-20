@@ -870,3 +870,120 @@ export interface TreemapRect {
   width: number; // 0..100 %
   height: number; // 0..100 %
 }
+
+export type RggMoatRating = "WIDE" | "NARROW" | "NONE";
+export type RggUncertaintyLevel = "LOW" | "MEDIUM" | "HIGH" | "VERY_HIGH";
+export type RggConvictionLevel = "HIGH" | "STANDARD" | "LOW";
+export type RggReportVerdict =
+  | "COMPRA_ACTIVA"
+  | "COMPRA_ESCALONADA"
+  | "ZONA_REVISION"
+  | "WATCHLIST_ESPERAR";
+
+export type LiveEntryZoneStatus =
+  | "EN_ZONA_COMPRA"
+  | "INMINENTE"
+  | "ZONA_REVISION"
+  | "EN_ESPERA";
+
+export interface AdvisorFeaturedValuation {
+  tickerUsa: string;
+  tickerCedear: string | null;
+  ratioCedear: number | null;
+  nombre: string;
+  sector: string;
+  industria: string;
+  pais: string;
+  perfilValuacion: FairValueProfile;
+
+  // Vigencia e historial del informe
+  fechaInforme: string; // YYYY-MM-DD
+  etiquetaFecha: string; // ej. "Dic 2026 (Act.)" o "Ago 2026"
+  tieneActualizacion: boolean;
+  notaActualizacion: string | null;
+  precioReferenciaInformeUsd: number;
+
+  // Valoración cuantitativa RGG + referencias externas
+  metodoPrincipal: string;
+  tasaDescuentoPct: number; // WACC o Ke en %
+  crecimientoTerminalPct: number | null;
+  fairValueConservadorUsd: number | null;
+  fairValueBaseUsd: number;
+  fairValueRangoMinUsd: number | null;
+  fairValueRangoMaxUsd: number | null;
+  fairValueOptimistaUsd: number | null;
+  fairValueMorningstarUsd: number | null;
+  consensoAnalistasUsd: number | null;
+
+  // Retorno Total Proyectado (neto post-withholding 30%) y Doble Check
+  rtp5yPrecioInformePct: number | null;
+  rtp10yPrecioInformePct: number | null;
+  rtp5yPrecioObjetivoPct: number | null;
+  rtp10yPrecioObjetivoPct: number | null;
+  dobleCheckPrecioInforme: number;
+  dobleCheckPrecioObjetivo: number;
+  dobleCheckTotal: number;
+  metodoCuartaCondicion: string;
+  dividendYieldInformePct: number | null;
+
+  // Plan operativo RGG (protocolo escalonado y salida)
+  veredictoInforme: RggReportVerdict;
+  veredictoResumen: string;
+  precioZonaRevisionUsd: number | null;
+  precioObjetivoEntradaUsd: number;
+  tramosEntradaUsd: number[]; // T1..T5 ordenados descendentemente
+  intervaloTramosPct: number; // 3 o 5 según Beta
+  precioPromedioProtocoloUsd: number | null;
+  estrategiaSalida: string;
+  precioSalidaReferenciaUsd: number | null;
+
+  // Calidad, convicción y peso en cartera
+  moat: RggMoatRating;
+  fuentesMoat: string[];
+  incertidumbre: RggUncertaintyLevel;
+  conviccion: RggConvictionLevel;
+  clasificacionRgg: string | null;
+  pesoSugeridoMinPct: number;
+  pesoSugeridoMaxPct: number;
+  beta: number | null;
+
+  // Tesis cualitativa para comparar y decidir
+  sintesisTesis: string;
+  puntosFuertesBull: string[];
+  riesgosClaveBear: string[];
+  alertasContables: string | null;
+  cuandoNoComprar: string[];
+  triggersMonitoreo: string[];
+}
+
+export interface FeaturedPortfolioFit {
+  inPortfolio: boolean;
+  currentWeightPct: number;
+  currentValuacionUsd: number;
+  currentPpcUsd: number | null;
+  averagesDownPpc: boolean | null;
+  weightStatus: "SIN_POSICION" | "BAJO_PESO" | "EN_RANGO" | "SOBRE_PESO";
+  sectorWeightCurrentPct: number;
+  suggestedOneTrancheUsd: number | null;
+  suggestedOneTrancheArs: number | null;
+}
+
+export interface FeaturedLiveEvaluation {
+  item: AdvisorFeaturedValuation;
+  effectivePriceUsd: number;
+  isLivePrice: boolean;
+  dayChangePct: number | null;
+  priceChangeVsReportPct: number;
+  cedearPriceArs: number | null;
+  targetEntryCedearArs: number | null;
+  liveMoSRggPct: number;
+  liveUpsideRggPct: number;
+  liveMoSMorningstarPct: number | null;
+  entryStatus: LiveEntryZoneStatus;
+  activeTrancheNumber: number | null;
+  nextTrancheNumber: number | null;
+  nextTranchePriceUsd: number | null;
+  distanceToEntryPct: number;
+  estimatedLiveRtp10yPct: number | null;
+  portfolioFit: FeaturedPortfolioFit;
+}
