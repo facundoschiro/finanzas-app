@@ -708,3 +708,165 @@ export interface HydratedInvestmentsData {
   exchangeRates: ExchangeRate[];
   initialQuotes: Record<string, MarketQuote>;
 }
+
+export interface HistoricalPricePoint {
+  date: string; // YYYY-MM-DD
+  price: number;
+}
+
+export interface AssetHistoricalPriceSeries {
+  currency: Currency;
+  source: "YAHOO" | "BINANCE" | "STABLECOIN";
+  splitAdjusted: boolean;
+  points: HistoricalPricePoint[];
+}
+
+export interface HistoricalFxPoint {
+  date: string; // YYYY-MM-DD
+  rate: number;
+}
+
+export type BenchmarkPortfolioId = "SPY" | "GLOBAL" | "BTC";
+export type BenchmarkEtfSymbol = "SPY" | "IWM" | "VEA" | "IEMG" | "BTC";
+
+export interface BenchmarkConstituentWeight {
+  symbol: BenchmarkEtfSymbol;
+  name: string;
+  region: string;
+  weight: number; // 0..1
+  color: string;
+}
+
+export interface BenchmarkPortfolioDefinition {
+  id: BenchmarkPortfolioId;
+  name: string;
+  shortName: string;
+  description: string;
+  colorLight: string;
+  colorDark: string;
+  constituents: BenchmarkConstituentWeight[];
+}
+
+export interface BenchmarkHistoryPoint {
+  valuacionUsd: number;
+  valuacionArs: number;
+  invertidoUsd: number;
+  invertidoArs: number;
+  retornoTotalUsd: number;
+  retornoTotalArs: number;
+  retornoPct: number;
+}
+
+export interface BenchmarkConstituentSummary {
+  symbol: BenchmarkEtfSymbol;
+  name: string;
+  region: string;
+  targetWeightPct: number;
+  currentWeightPct: number;
+  color: string;
+  units: number;
+  costoUsd: number;
+  costoArs: number;
+  valuacionUsd: number;
+  valuacionArs: number;
+  retornoUsd: number;
+  retornoArs: number;
+  retornoPct: number;
+}
+
+export interface BenchmarkPortfolioSummary {
+  id: BenchmarkPortfolioId;
+  name: string;
+  shortName: string;
+  description: string;
+  colorLight: string;
+  colorDark: string;
+  available: boolean;
+  valuacionUsd: number;
+  valuacionArs: number;
+  invertidoUsd: number;
+  invertidoArs: number;
+  gananciaRealizadaUsd: number;
+  gananciaRealizadaArs: number;
+  retornoTotalUsd: number;
+  retornoTotalArs: number;
+  retornoPct: number;
+  /** Diferencia (Tu portfolio - Benchmark): positivo = tu cartera ganó al índice */
+  alphaUsd: number;
+  alphaArs: number;
+  alphaPctPoints: number;
+  constituents: BenchmarkConstituentSummary[];
+}
+
+export interface PortfolioHistoryPayload {
+  pricesByAssetId: Record<string, AssetHistoricalPriceSeries>;
+  fxByType: Partial<Record<"CCL" | "MEP" | "CRIPTO", HistoricalFxPoint[]>>;
+  benchmarksBySymbol?: Partial<Record<BenchmarkEtfSymbol, HistoricalPricePoint[]>>;
+  fetchedAt: string;
+}
+
+export type PortfolioGrowthRange = "1M" | "3M" | "6M" | "YTD" | "1A" | "ALL";
+
+export interface PortfolioGrowthEvent {
+  ticker: string;
+  tipo: InvestmentTransactionType;
+  amountUsd: number;
+  amountArs: number;
+}
+
+export interface PortfolioGrowthPoint {
+  date: string; // YYYY-MM-DD
+  label: string;
+  isToday: boolean;
+  isBaselineAnchor?: boolean;
+  valuacionUsd: number;
+  valuacionArs: number;
+  invertidoUsd: number;
+  invertidoArs: number;
+  gananciaNoRealizadaUsd: number;
+  gananciaNoRealizadaArs: number;
+  gananciaRealizadaUsd: number;
+  gananciaRealizadaArs: number;
+  dividendosUsd: number;
+  dividendosArs: number;
+  retornoTotalUsd: number;
+  retornoTotalArs: number;
+  retornoPct: number;
+  benchmarks?: Partial<Record<BenchmarkPortfolioId, BenchmarkHistoryPoint>>;
+  events: PortfolioGrowthEvent[];
+}
+
+export interface PortfolioGrowthSeriesResult {
+  points: PortfolioGrowthPoint[];
+  hasMarketHistory: boolean;
+  marketCoveragePct: number;
+  firstOperationDate: string | null;
+  benchmarkSummaries: Record<BenchmarkPortfolioId, BenchmarkPortfolioSummary>;
+}
+
+export type PortfolioCompositionGroupBy = "ASSET" | "CLASS" | "SECTOR";
+
+export interface PortfolioCompositionSlice {
+  key: string;
+  label: string;
+  sublabel: string;
+  value: number;
+  valueOpposite: number;
+  cost: number;
+  pnl: number;
+  pnlPct: number;
+  weightPct: number;
+  color: string;
+  count: number;
+  assetId?: string;
+  assetClass?: InvestmentAssetClass;
+  groupedTickers?: string[];
+}
+
+export interface TreemapRect {
+  key: string;
+  x: number; // 0..100 %
+  y: number; // 0..100 %
+  width: number; // 0..100 %
+  height: number; // 0..100 %
+}

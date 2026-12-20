@@ -12,20 +12,11 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { PortfolioChartsSection } from "@/components/investments/portfolio-charts-section";
 import {
   Badge,
   Card,
   CardContent,
-  CardHeader,
 } from "@/components/ui/primitives";
 import { useInvestments } from "@/context/investments-context";
 import {
@@ -129,19 +120,6 @@ export function PortfolioView() {
       })
       .sort((a, b) => b.fecha.localeCompare(a.fecha));
   }, [transactions, assetMap, classFilter, searchQuery]);
-
-  const chartData = useMemo(
-    () =>
-      portfolioSummary.allocations.map((a) => ({
-        name: a.shortLabel,
-        value: Number(
-          (isUsd ? a.valuacionUsd : a.valuacionArs).toFixed(isUsd ? 2 : 0)
-        ),
-        pct: Number(a.pesoPct.toFixed(1)),
-        color: a.color,
-      })),
-    [portfolioSummary.allocations, isUsd]
-  );
 
   if (transactions.length === 0) {
     const quickClasses: Array<{
@@ -410,59 +388,13 @@ export function PortfolioView() {
         </div>
       </Card>
 
-      {/* DISTRIBUCIÓN POR CLASE (CUANDO HAY >= 2 CLASES) */}
-      {chartData.length >= 2 && (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-1">
-            <div>
-              <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Distribución por clase de activo
-              </h3>
-              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Tocá una clase para filtrar el detalle de abajo.
-              </p>
-            </div>
-          </CardHeader>
-          <CardContent className="pt-2">
-            <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                <BarChart
-                  data={chartData}
-                  layout="vertical"
-                  margin={{ top: 4, right: 20, bottom: 4, left: 8 }}
-                >
-                  <XAxis type="number" hide />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    width={72}
-                    tick={{ fontSize: 12, fill: "#747b88" }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    formatter={(val) =>
-                      formatMoney(Number(val) || 0, displayCurrency)
-                    }
-                    contentStyle={{
-                      borderRadius: "12px",
-                      border: "1px solid var(--border-subtle)",
-                      backgroundColor: "var(--bg-surface)",
-                      color: "var(--text-primary)",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Bar dataKey="value" radius={[0, 8, 8, 0]} barSize={20}>
-                    {chartData.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      {/* GRÁFICOS DE EVOLUCIÓN Y COMPOSICIÓN DEL PORTFOLIO */}
+      <PortfolioChartsSection
+        classFilter={classFilter}
+        onToggleClassFilter={(cls) =>
+          setClassFilter((prev) => (prev === cls ? "ALL" : cls))
+        }
+      />
 
       {/* CONTROLES DE FILTRO Y MODO */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">

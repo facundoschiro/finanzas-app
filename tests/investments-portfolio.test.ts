@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateEstimatedBrokerFee, DEFAULT_INVESTMENT_SETTINGS } from "../src/lib/investments/catalog";
 import {
+  buildPortfolioCompositionSlices,
+  buildPortfolioGrowthSeries,
+  computeTreemapRects,
+  filterGrowthSeriesByRange,
+} from "../src/lib/investments/portfolio-analytics";
+import {
   calculatePortfolioSummary,
   previewTransactionImpact,
 } from "../src/lib/investments/portfolio-engine";
@@ -488,4 +494,457 @@ test("8. Distribución por clase, previewTransactionImpact y cálculo de comisio
   assert.equal(preview.currentPpcUsd, 20);
   assert.equal(preview.nextPpcUsd, 25);
   assert.equal(preview.nextPpcArs, 30000);
+});
+
+test("9. Evolución del portfolio coincide exactamente en 'Hoy' con calculatePortfolioSummary e integra histórico y splits", () => {
+  const aapl = makeAsset({ id: "asset-aapl", ticker: "AAPL", sector: "Tecnología" });
+  const spy = makeAsset({
+    id: "asset-spy",
+    ticker: "SPY",
+    nombre: "SPDR S&P 500",
+    asset_class: "ETF",
+    valuation_profile: "ETF",
+    sector: "Índice USA",
+  });
+
+  const txs: InvestmentTransaction[] = [
+    // Compra inicial AAPL: 10 un. a U$S 10 (ARS 10.000, FX 1000) -> inv U$S 100
+    makeTx({
+      id: "tx-1",
+      asset_id: aapl.id,
+      fecha: "2026-06-01",
+      cantidad: 10,
+      precio_unitario: 10000,
+      fx_rate_snapshot: 1000,
+    }),
+    // Split 2:1 en AAPL -> pasa a 20 un., PPC U$S 5
+    makeTx({
+      id: "tx-2",
+      asset_id: aapl.id,
+      tipo: "SPLIT",
+      fecha: "2026-08-01",
+      cantidad: 0,
+      precio_unitario: 0,
+      split_factor: 2,
+    }),
+    // Compra SPY: 5 un. a U$S 20 (ARS 24.000, FX 1200) -> inv U$S 100
+    makeTx({
+      id: "tx-3",
+      asset_id: spy.id,
+      fecha: "2026-09-01",
+      cantidad: 5,
+      precio_unitario: 24000,
+      fx_rate_snapshot: 1200,
+    }),
+    // Dividendo AAPL: U$S 12 neto
+    makeTx({
+      id: "tx-4",
+      asset_id: aapl.id,
+      tipo: "DIVIDENDO",
+      fecha: "2026-10-15",
+      cantidad: 0,
+      precio_unitario: 12,
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+  ];
+
+  const quotes: Record<string, MarketQuote> = {
+    [aapl.id]: {
+      symbol: "AAPL",
+      price: 9000, // 9000 / 1200 = U$S 7.50 -> 20 * 7.50 = U$S 150
+      currency: "ARS",
+      bid: null,
+      ask: null,
+      priceUsd: 7.5,
+      bidUsd: null,
+      askUsd: null,
+      changePct: 1,
+      volume: 100,
+      source: "DATA912",
+      isSynthetic: false,
+      updatedAt: "2026-12-11T15:00:00Z",
+    },
+    [spy.id]: {
+      symbol: "SPY",
+      price: 30000, // 30000 / 1200 = U$S 25 -> 5 * 25 = U$S 125
+      currency: "ARS",
+      bid: null,
+      ask: null,
+      priceUsd: 25,
+      bidUsd: null,
+      askUsd: null,
+      changePct: 0.5,
+      volume: 100,
+      source: "DATA912",
+      isSynthetic: false,
+      updatedAt: "2026-12-11T15:00:00Z",
+    },
+  };
+
+  const summary = calculatePortfolioSummary({
+    assets: [aapl, spy],
+    transactions: txs,
+    quotesByAssetId: quotes,
+    ratesMap: RATES_MAP,
+    referenceDollar: "CCL",
+  });
+
+  // Yahoo ya viene ajustado por el split 2:1 de agosto:
+  // En julio, precio ajustado = U$S 6 -> sin ajustar (pre-split) = U$S 12 * 10 un = U$S 120
+  const growth = buildPortfolioGrowthSeries({
+    assets: [aapl, spy],
+    transactions: txs,
+    quotesByAssetId: quotes,
+    ratesMap: RATES_MAP,
+    referenceDollar: "CCL",
+    historicalPricesByAssetId: {
+      [aapl.id]: {
+        currency: "USD",
+        source: "YAHOO",
+        splitAdjusted: true,
+        points: [
+          { date: "2026-07-01", price: 6 },
+          { date: "2026-08-15", price: 6.5 },
+          { date: "2026-12-10", price: 7.4 },
+        ],
+      },
+      // Serie descalibrada para SPY (10x off): debe descartarse por sanity guard
+      [spy.id]: {
+        currency: "USD",
+        source: "YAHOO",
+        splitAdjusted: true,
+        points: [{ date: "2026-12-10", price: 250 }],
+      },
+    },
+    todayIso: "2026-12-11",
+  });
+
+  assert.equal(growth.hasMarketHistory, true);
+  assert.ok(growth.points.length >= 5);
+
+  // Verificar des-ajuste del split en julio (10 un. * (6 * 2) = U$S 120)
+  const julyPoint = growth.points.find((p) => p.date === "2026-07-01");
+  assert.ok(julyPoint);
+  assert.ok(Math.abs(julyPoint.valuacionUsd - 120) < 1e-6);
+
+  // Verificar paridad exacta en el punto final "Hoy"
+  const lastPoint = growth.points[growth.points.length - 1];
+  assert.equal(lastPoint.isToday, true);
+  assert.equal(lastPoint.label, "Hoy");
+  assert.ok(Math.abs(lastPoint.valuacionUsd - summary.totalValuacionUsd) < 1e-6);
+  assert.ok(Math.abs(lastPoint.valuacionArs - summary.totalValuacionArs) < 1e-6);
+  assert.ok(Math.abs(lastPoint.invertidoUsd - summary.totalInvertidoUsd) < 1e-6);
+  assert.ok(Math.abs(lastPoint.retornoTotalUsd - summary.totalRetornoUsd) < 1e-6);
+
+  // Verificar filtro de rango temporal
+  const ranged3M = filterGrowthSeriesByRange({
+    points: growth.points,
+    range: "3M",
+    todayIso: "2026-12-11",
+  });
+  assert.ok(ranged3M.length >= 2);
+  assert.equal(ranged3M[ranged3M.length - 1].date, "2026-12-11");
+});
+
+test("10. Composición por activo/clase/sector con agrupación 'Otros' y Treemap conserva 100% del área", () => {
+  const tickers = ["AAPL", "MSFT", "NVDA", "SPY", "MELI", "GOOGL", "AMZN", "KO", "BTC"];
+  const assets: InvestmentAsset[] = tickers.map((tk, idx) =>
+    makeAsset({
+      id: `asset-${tk}`,
+      ticker: tk,
+      nombre: `Asset ${tk}`,
+      asset_class: tk === "BTC" ? "CRIPTO" : tk === "SPY" ? "ETF" : "CEDEAR",
+      sector: idx < 3 ? "Tecnología" : idx < 6 ? "Índices / Growth" : "Otros",
+    })
+  );
+
+  const txs: InvestmentTransaction[] = assets.map((a, idx) =>
+    makeTx({
+      id: `tx-${a.id}`,
+      asset_id: a.id,
+      fecha: "2026-11-01",
+      cantidad: 10 - idx,
+      precio_unitario: 12000,
+      fx_rate_snapshot: 1200,
+    })
+  );
+
+  const summary = calculatePortfolioSummary({
+    assets,
+    transactions: txs,
+    quotesByAssetId: {},
+    ratesMap: RATES_MAP,
+    referenceDollar: "CCL",
+  });
+
+  const byAsset = buildPortfolioCompositionSlices({
+    positions: summary.positions,
+    groupBy: "ASSET",
+    currency: "USD",
+    maxSlices: 7,
+  });
+
+  assert.equal(byAsset.length, 7);
+  assert.equal(byAsset[6].key, "__OTHER__");
+  assert.equal(byAsset[6].count, 3);
+  const weightSum = byAsset.reduce((s, r) => s + r.weightPct, 0);
+  assert.ok(Math.abs(weightSum - 100) < 1e-6);
+
+  const byClass = buildPortfolioCompositionSlices({
+    positions: summary.positions,
+    groupBy: "CLASS",
+    currency: "USD",
+  });
+  assert.equal(byClass.length, 3);
+
+  const bySector = buildPortfolioCompositionSlices({
+    positions: summary.positions,
+    groupBy: "SECTOR",
+    currency: "USD",
+  });
+  assert.equal(bySector.length, 3);
+
+  // Squarified treemap conserva área exacta 100 x 100 = 10000
+  const rects = computeTreemapRects(
+    byAsset.map((s) => ({ key: s.key, value: s.value })),
+    1.35
+  );
+  assert.equal(rects.length, byAsset.length);
+  const totalArea = rects.reduce((s, r) => s + r.width * r.height, 0);
+  assert.ok(Math.abs(totalArea - 10000) < 1e-3);
+  for (const r of rects) {
+    assert.ok(r.x >= -1e-6 && r.y >= -1e-6);
+    assert.ok(r.x + r.width <= 100 + 1e-4);
+    assert.ok(r.y + r.height <= 100 + 1e-4);
+  }
+});
+
+test("11. Simulación DCA pasiva: 100% SPY y Global (50% SPY / 20% IWM / 20% VEA / 10% IEMG) replican aportes y ventas", () => {
+  const aapl = makeAsset({ id: "asset-aapl", ticker: "AAPL" });
+  const meli = makeAsset({ id: "asset-meli", ticker: "MELI", nombre: "MercadoLibre" });
+
+  // Compra 1: U$S 1.000 el 2026-06-01
+  // Compra 2: U$S 1.000 el 2026-09-01
+  // Rotación mismo día (2026-10-01): vende U$S 500 de AAPL y compra U$S 500 de MELI -> flujo neto 0 (no duplica capital en benchmark!)
+  const txs: InvestmentTransaction[] = [
+    makeTx({
+      id: "tx-b1",
+      asset_id: aapl.id,
+      fecha: "2026-06-01",
+      cantidad: 100,
+      precio_unitario: 10,
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+    makeTx({
+      id: "tx-b2",
+      asset_id: aapl.id,
+      fecha: "2026-09-01",
+      cantidad: 100,
+      precio_unitario: 10,
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+    makeTx({
+      id: "tx-rot-sell",
+      asset_id: aapl.id,
+      tipo: "VENTA",
+      fecha: "2026-10-01",
+      cantidad: 50,
+      precio_unitario: 10, // U$S 500
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+    makeTx({
+      id: "tx-rot-buy",
+      asset_id: meli.id,
+      tipo: "COMPRA",
+      fecha: "2026-10-01",
+      cantidad: 25,
+      precio_unitario: 20, // U$S 500
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+  ];
+
+  // Hoy (2026-12-11): AAPL a U$S 12 (150 * 12 = 1800), MELI a U$S 24 (25 * 24 = 600)
+  // Cartera usuario: invertido U$S 2.000, valuación U$S 2.400 (+U$S 400 / +20%)
+  const quotes: Record<string, MarketQuote> = {
+    [aapl.id]: {
+      symbol: "AAPL",
+      price: 12,
+      currency: "USD",
+      bid: null,
+      ask: null,
+      priceUsd: 12,
+      bidUsd: null,
+      askUsd: null,
+      changePct: 0,
+      volume: null,
+      source: "MANUAL",
+      isSynthetic: false,
+      updatedAt: "2026-12-11T15:00:00Z",
+    },
+    [meli.id]: {
+      symbol: "MELI",
+      price: 24,
+      currency: "USD",
+      bid: null,
+      ask: null,
+      priceUsd: 24,
+      bidUsd: null,
+      askUsd: null,
+      changePct: 0,
+      volume: null,
+      source: "MANUAL",
+      isSynthetic: false,
+      updatedAt: "2026-12-11T15:00:00Z",
+    },
+  };
+
+  // Precios Total Return de los 4 ETFs:
+  // SPY: 100 (jun) -> 125 (sep) -> 150 (hoy)
+  //   DCA 100% SPY:
+  //     jun: 1000 / 100 = 10 sh.
+  //     sep: 1000 / 125 = 8 sh. -> total 18 sh. * 150 = U$S 2.700 (+U$S 700 / +35%)
+  // IWM: 100 (jun) -> 100 (sep) -> 110 (hoy) => 200/100 + 200/100 = 4 sh. * 110 = U$S 440
+  // VEA: 50 (jun) -> 50 (sep) -> 55 (hoy) => 200/50 + 200/50 = 8 sh. * 55 = U$S 440
+  // IEMG: 50 (jun) -> 50 (sep) -> 60 (hoy) => 100/50 + 100/50 = 4 sh. * 60 = U$S 240
+  //   DCA Global:
+  //     SPY 50%: (500/100 + 500/125) = 9 sh. * 150 = U$S 1.350
+  //     Total Global = 1350 + 440 + 440 + 240 = U$S 2.470 (+U$S 470 / +23.5%)
+  const growth = buildPortfolioGrowthSeries({
+    assets: [aapl, meli],
+    transactions: txs,
+    quotesByAssetId: quotes,
+    ratesMap: RATES_MAP,
+    referenceDollar: "CCL",
+    benchmarkPricesBySymbol: {
+      SPY: [
+        { date: "2026-06-01", price: 100 },
+        { date: "2026-09-01", price: 125 },
+        { date: "2026-12-11", price: 150 },
+      ],
+      IWM: [
+        { date: "2026-06-01", price: 100 },
+        { date: "2026-09-01", price: 100 },
+        { date: "2026-12-11", price: 110 },
+      ],
+      VEA: [
+        { date: "2026-06-01", price: 50 },
+        { date: "2026-09-01", price: 50 },
+        { date: "2026-12-11", price: 55 },
+      ],
+      IEMG: [
+        { date: "2026-06-01", price: 50 },
+        { date: "2026-09-01", price: 50 },
+        { date: "2026-12-11", price: 60 },
+      ],
+      // BTC: 50.000 (jun: 1000/50000 = 0.02 BTC) -> 100.000 (sep: 1000/100000 = 0.01 BTC) -> total 0.03 BTC
+      // Hoy: 120.000 -> 0.03 * 120.000 = U$S 3.600 (+U$S 1.600 / +80%)
+      BTC: [
+        { date: "2026-06-01", price: 50000 },
+        { date: "2026-09-01", price: 100000 },
+        { date: "2026-12-11", price: 120000 },
+      ],
+    },
+    todayIso: "2026-12-11",
+  });
+
+  const spy = growth.benchmarkSummaries.SPY;
+  const global = growth.benchmarkSummaries.GLOBAL;
+  const btc = growth.benchmarkSummaries.BTC;
+
+  assert.equal(spy.available, true);
+  assert.equal(global.available, true);
+  assert.equal(btc.available, true);
+
+  // Confirmar que la rotación del mismo día NO duplicó el capital invertido
+  assert.ok(Math.abs(spy.invertidoUsd - 2000) < 1e-6);
+  assert.ok(Math.abs(global.invertidoUsd - 2000) < 1e-6);
+  assert.ok(Math.abs(btc.invertidoUsd - 2000) < 1e-6);
+
+  // Confirmar valuaciones y retornos exactos de SPY (100%)
+  assert.ok(Math.abs(spy.valuacionUsd - 2700) < 1e-6);
+  assert.ok(Math.abs(spy.retornoTotalUsd - 700) < 1e-6);
+  assert.ok(Math.abs(spy.retornoPct - 35) < 1e-6);
+  // Usuario ganó +400 (+20%) vs SPY +700 (+35%) -> alpha = -300 USD / -15 pp
+  assert.ok(Math.abs(spy.alphaUsd - -300) < 1e-6);
+  assert.ok(Math.abs(spy.alphaPctPoints - -15) < 1e-6);
+
+  // Confirmar valuación y unidades exactas de Bitcoin (100% BTC)
+  assert.ok(Math.abs(btc.valuacionUsd - 3600) < 1e-6);
+  assert.ok(Math.abs(btc.retornoTotalUsd - 1600) < 1e-6);
+  assert.ok(Math.abs(btc.retornoPct - 80) < 1e-6);
+  assert.ok(Math.abs(btc.alphaUsd - -1200) < 1e-6);
+  assert.ok(Math.abs(btc.constituents[0].units - 0.03) < 1e-8);
+
+  // Confirmar valuaciones exactas de Global (50/20/20/10) y sus 4 ETFs
+  assert.ok(Math.abs(global.valuacionUsd - 2470) < 1e-6);
+  assert.ok(Math.abs(global.retornoTotalUsd - 470) < 1e-6);
+  assert.ok(Math.abs(global.retornoPct - 23.5) < 1e-6);
+  assert.ok(Math.abs(global.alphaUsd - -70) < 1e-6);
+  assert.equal(global.constituents.length, 4);
+  const spyConst = global.constituents.find((c) => c.symbol === "SPY")!;
+  const iwmConst = global.constituents.find((c) => c.symbol === "IWM")!;
+  const veaConst = global.constituents.find((c) => c.symbol === "VEA")!;
+  const iemgConst = global.constituents.find((c) => c.symbol === "IEMG")!;
+  assert.ok(Math.abs(spyConst.valuacionUsd - 1350) < 1e-6);
+  assert.ok(Math.abs(iwmConst.valuacionUsd - 440) < 1e-6);
+  assert.ok(Math.abs(veaConst.valuacionUsd - 440) < 1e-6);
+  assert.ok(Math.abs(iemgConst.valuacionUsd - 240) < 1e-6);
+});
+
+test("12. Benchmark DCA maneja retiros (VENTA) reduciendo proporcionalmente unidades y registrando ganancia realizada", () => {
+  const aapl = makeAsset({ id: "asset-aapl", ticker: "AAPL" });
+
+  // Compra U$S 1.000 el 2026-06-01 (SPY a 100 -> 10 sh.)
+  // Vende U$S 750 el 2026-09-01 (SPY a 150 -> benchmark vale 1500 -> vende 50% = 5 sh. -> costo vendido 500 -> realizada +250, quedan 5 sh. costo 500)
+  // Hoy 2026-12-11 (SPY a 160 -> 5 * 160 = U$S 800, no realizada +300, realizada +250 -> retorno total +550)
+  const txs: InvestmentTransaction[] = [
+    makeTx({
+      id: "tx-1",
+      asset_id: aapl.id,
+      fecha: "2026-06-01",
+      cantidad: 100,
+      precio_unitario: 10,
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+    makeTx({
+      id: "tx-2",
+      asset_id: aapl.id,
+      tipo: "VENTA",
+      fecha: "2026-09-01",
+      cantidad: 50,
+      precio_unitario: 15, // U$S 750
+      moneda: "USD",
+      fx_rate_snapshot: 1200,
+    }),
+  ];
+
+  const growth = buildPortfolioGrowthSeries({
+    assets: [aapl],
+    transactions: txs,
+    quotesByAssetId: {},
+    ratesMap: RATES_MAP,
+    referenceDollar: "CCL",
+    benchmarkPricesBySymbol: {
+      SPY: [
+        { date: "2026-06-01", price: 100 },
+        { date: "2026-09-01", price: 150 },
+        { date: "2026-12-11", price: 160 },
+      ],
+    },
+    todayIso: "2026-12-11",
+  });
+
+  const spy = growth.benchmarkSummaries.SPY;
+  assert.equal(spy.available, true);
+  assert.equal(growth.benchmarkSummaries.GLOBAL.available, false);
+  assert.ok(Math.abs(spy.valuacionUsd - 800) < 1e-6);
+  assert.ok(Math.abs(spy.invertidoUsd - 500) < 1e-6);
+  assert.ok(Math.abs(spy.gananciaRealizadaUsd - 250) < 1e-6);
+  assert.ok(Math.abs(spy.retornoTotalUsd - 550) < 1e-6);
 });
