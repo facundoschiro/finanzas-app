@@ -120,15 +120,45 @@ function simulateCompound(params: {
   };
 }
 
+export interface MonteCarloPercentilePoint {
+  year: number;
+  p10Usd: number;
+  p25Usd: number;
+  p50Usd: number;
+  p75Usd: number;
+  p90Usd: number;
+  capitalAportadoUsd: number;
+}
+
+export interface MonteCarloSimulationResult {
+  simulations: number;
+  seed: number;
+  volatilidadAnualPct: number;
+  capitalObjetivoUsd: number;
+  successGoalAtRetirementPct: number;
+  drawdownSurvivalPct: number;
+  medianFinalUsd: number;
+  p10FinalUsd: number;
+  p90FinalUsd: number;
+  points: MonteCarloPercentilePoint[];
+}
+
 export function calculateRetirementProjection(
   input: RetirementInput
 ): RetirementResult {
   const swrPct = Math.max(0.5, Math.min(15, Number(input.swrPct) || 4));
   const gastoMensual = Math.max(0, Number(input.gastoMensualObjetivoUsd) || 0);
+  const ingresoPasivoExtra = Math.max(
+    0,
+    Number(input.ingresoPasivoExtraUsd) || 0
+  );
+  const gastoNetoMensual = Math.max(0, gastoMensual - ingresoPasivoExtra);
   const capitalizacion: RetirementCompounding =
     input.capitalizacion === "ANUAL" ? "ANUAL" : "MENSUAL";
   const capitalObjetivoUsd =
-    gastoMensual > 0 ? Number(((gastoMensual * 12) / (swrPct / 100)).toFixed(2)) : 0;
+    gastoNetoMensual > 0
+      ? Number(((gastoNetoMensual * 12) / (swrPct / 100)).toFixed(2))
+      : 0;
 
   const base = simulateCompound({
     capitalInicialUsd: input.capitalInicialUsd,
@@ -141,7 +171,7 @@ export function calculateRetirementProjection(
   });
 
   const rentaMensualFinalUsd = Number(
-    ((base.capitalFinalUsd * (swrPct / 100)) / 12).toFixed(2)
+    ((base.capitalFinalUsd * (swrPct / 100)) / 12 + ingresoPasivoExtra).toFixed(2)
   );
   const coveragePct =
     gastoMensual > 0
@@ -202,5 +232,154 @@ export function calculateRetirementProjection(
       base.yearsToGoal !== null && base.yearsToGoal <= input.anios,
     points: base.points,
     sensitivity,
+  };
+}
+
+function createMulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function nextStandardNormal(rng: () => number): number {
+  const u1 = Math.max(1e-12, rng());
+  const u2 = rng();
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
+/**
+ * Simulación estocástica Monte Carlo determinística por semilla (por defecto 1.000 trayectorias)
+ * para medir riesgo de secuencia de retornos, bandas P10/P50/P90 y tasa de éxito del retiro.
+ */
+export function simulateRetirementMonteCarlo(
+  input: RetirementInput,
+  options?: {
+    simulations?: number;
+    seed?: number;
+    drawdownYears?: number;
+  }
+): MonteCarloSimulationResult {
+  const simulations = Math.max(
+    100,
+    Math.min(2000, Math.round(options?.simulations ?? 1000))
+  );
+  const seed = options?.seed ?? 20261221;
+  const drawdownYears = Math.max(10, Math.min(50, options?.drawdownYears ?? 30));
+
+  const anios = Math.max(1, Math.min(60, Math.round(input.anios || 20)));
+  const swrPct = Math.max(0.5, Math.min(15, Number(input.swrPct) || 4));
+  const capitalInicial = Math.max(0, Number(input.capitalInicialUsd) || 0);
+  const aporteMensual = Math.max(0, Number(input.aporteMensualUsd) || 0);
+  const gastoMensual = Math.max(0, Number(input.gastoMensualObjetivoUsd) || 0);
+  const ingresoPasivoExtra = Math.max(
+    0,
+    Number(input.ingresoPasivoExtraUsd) || 0
+  );
+  const gastoNetoMensual = Math.max(0, gastoMensual - ingresoPasivoExtra);
+  const capitalObjetivoUsd =
+    gastoNetoMensual > 0
+      ? Number(((gastoNetoMensual * 12) / (swrPct / 100)).toFixed(2))
+      : 0;
+
+  const muAnnual = (Number(input.tasaRealAnualPct) || 0) / 100;
+  const sigmaAnnual = Math.max(
+    0,
+    Math.min(0.8, (Number(input.volatilidadAnualPct ?? 15) || 0) / 100)
+  );
+  const dt = 1 / 12;
+  const driftMonthly = (muAnnual - 0.5 * sigmaAnnual * sigmaAnnual) * dt;
+  const volMonthly = sigmaAnnual * Math.sqrt(dt);
+
+  const rng = createMulberry32(seed);
+  const yearlySamples: number[][] = Array.from({ length: anios + 1 }, () => []);
+  let reachedGoalCount = 0;
+  let survivedDrawdownCount = 0;
+
+  for (let sim = 0; sim < simulations; sim++) {
+    let balance = capitalInicial;
+    yearlySamples[0].push(balance);
+
+    // Fase 1: Acumulación mensual
+    for (let y = 1; y <= anios; y++) {
+      for (let m = 0; m < 12; m++) {
+        const z = volMonthly > 0 ? nextStandardNormal(rng) : 0;
+        const rFactor = Math.exp(driftMonthly + volMonthly * z);
+        balance = Math.max(0, (balance + aporteMensual) * rFactor);
+      }
+      yearlySamples[y].push(balance);
+    }
+
+    if (capitalObjetivoUsd <= 0 || balance >= capitalObjetivoUsd) {
+      reachedGoalCount++;
+    }
+
+    // Fase 2: Retiro sostenible (drawdown real mensual descontando renta pasiva extra)
+    if (gastoNetoMensual <= 0) {
+      survivedDrawdownCount++;
+    } else {
+      let retBalance = balance;
+      let depleted = false;
+      const drawdownMonths = drawdownYears * 12;
+      for (let m = 0; m < drawdownMonths; m++) {
+        const z = volMonthly > 0 ? nextStandardNormal(rng) : 0;
+        const rFactor = Math.exp(driftMonthly + volMonthly * z);
+        retBalance = retBalance * rFactor - gastoNetoMensual;
+        if (retBalance <= 0) {
+          depleted = true;
+          break;
+        }
+      }
+      if (!depleted) {
+        survivedDrawdownCount++;
+      }
+    }
+  }
+
+  const points: MonteCarloPercentilePoint[] = yearlySamples.map((arr, year) => {
+    const sorted = [...arr].sort((a, b) => a - b);
+    return {
+      year,
+      p10Usd: Number(percentile(sorted, 0.1).toFixed(2)),
+      p25Usd: Number(percentile(sorted, 0.25).toFixed(2)),
+      p50Usd: Number(percentile(sorted, 0.5).toFixed(2)),
+      p75Usd: Number(percentile(sorted, 0.75).toFixed(2)),
+      p90Usd: Number(percentile(sorted, 0.9).toFixed(2)),
+      capitalAportadoUsd: Number(
+        (capitalInicial + aporteMensual * 12 * year).toFixed(2)
+      ),
+    };
+  });
+
+  const finalPt = points[points.length - 1];
+
+  return {
+    simulations,
+    seed,
+    volatilidadAnualPct: Number((sigmaAnnual * 100).toFixed(2)),
+    capitalObjetivoUsd,
+    successGoalAtRetirementPct: Number(
+      ((reachedGoalCount / simulations) * 100).toFixed(1)
+    ),
+    drawdownSurvivalPct: Number(
+      ((survivedDrawdownCount / simulations) * 100).toFixed(1)
+    ),
+    medianFinalUsd: finalPt?.p50Usd ?? 0,
+    p10FinalUsd: finalPt?.p10Usd ?? 0,
+    p90FinalUsd: finalPt?.p90Usd ?? 0,
+    points,
   };
 }

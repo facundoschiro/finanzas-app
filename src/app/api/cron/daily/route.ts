@@ -1,9 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchDolarApiRates } from "@/lib/finance/exchange-rate";
+import {
+  readCachedCedearRatios,
+  syncOfficialCedearRatios,
+} from "@/lib/investments/cedear-ratios-sync";
+import { runOpportunityAlertsCheckForUser } from "@/lib/investments/opportunity-alerts";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { sendTelegramMessage } from "@/lib/telegram/api";
 import { addMonthsToPeriod, getCurrentPeriod, getTodayIso } from "@/lib/utils";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
@@ -29,6 +37,9 @@ export async function GET(request: NextRequest) {
     exchangeRatesUpdated: 0,
     dueAlertsSent: 0,
     recurringCloned: 0,
+    investmentAlertsSent: 0,
+    cedearRatiosSynced: 0,
+    cedearRatiosStatus: "skipped" as "skipped" | "synced" | "cached" | "error",
   };
 
   // 1. Todos los días: actualizar cotizaciones desde DolarApi (y mantener vivo Supabase Free)
@@ -185,6 +196,67 @@ export async function GET(request: NextRequest) {
     } catch (err) {
       console.error("Cron recurring clone error:", err);
     }
+  }
+
+  // 4. Alertas inteligentes de oportunidades de inversión (aislado para no afectar Finanzas)
+  try {
+    let invUsersQuery = await admin
+      .from("inv_user_settings")
+      .select("user_id, telegram_alerts_enabled");
+
+    if (invUsersQuery.error) {
+      // Si aún no se aplicó migración 0011, reintentar solo con user_id sin romper
+      invUsersQuery = await admin
+        .from("inv_user_settings")
+        .select("user_id") as unknown as typeof invUsersQuery;
+    }
+
+    const userIds = Array.from(
+      new Set(
+        (invUsersQuery.data ?? [])
+          .filter(
+            (row: Record<string, unknown>) =>
+              row.telegram_alerts_enabled !== false &&
+              typeof row.user_id === "string"
+          )
+          .map((row: Record<string, unknown>) => String(row.user_id))
+      )
+    );
+
+    for (const userId of userIds) {
+      const checkRes = await runOpportunityAlertsCheckForUser({
+        supabase: admin,
+        userId,
+      });
+      if (checkRes.sentToTelegram) {
+        report.investmentAlertsSent++;
+      }
+    }
+  } catch (err) {
+    console.error("Cron investment alerts error:", err);
+  }
+
+  // 5. Todos los lunes (o si el caché venció): sincronizar ratios oficiales de CEDEARs (BYMA + CVSA)
+  try {
+    const isMonday = now.getUTCDay() === 1;
+    const cachedRatios = await readCachedCedearRatios(admin);
+    if (isMonday || !cachedRatios.isFresh) {
+      const syncRes = await syncOfficialCedearRatios({
+        forceRefresh: isMonday,
+        adminClient: admin,
+      });
+      if (syncRes.ok) {
+        report.cedearRatiosSynced = syncRes.snapshot.totalTickers;
+        report.cedearRatiosStatus = syncRes.fromCache ? "cached" : "synced";
+      } else {
+        report.cedearRatiosStatus = "error";
+      }
+    } else {
+      report.cedearRatiosStatus = "cached";
+    }
+  } catch (err) {
+    report.cedearRatiosStatus = "error";
+    console.error("Cron cedear ratios sync error:", err);
   }
 
   return NextResponse.json({

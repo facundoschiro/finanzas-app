@@ -3,36 +3,33 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronRight,
-  HelpCircle,
   Loader2,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
-  ShieldAlert,
-  ShieldCheck,
   SlidersHorizontal,
   Star,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { FairValueRadarSection } from "@/components/investments/fair-value-radar-section";
 import { FairValueRatiosPanel } from "@/components/investments/fair-value-ratios-panel";
 import {
-  Badge,
-  Card,
-  CardContent,
-  CardHeader,
-} from "@/components/ui/primitives";
+  BankInputsFields,
+  BankResultsCard,
+  EtfInputsFields,
+  EtfResultsCard,
+} from "@/components/investments/fair-value/bank-etf-panels";
+import {
+  OperativeInputsFields,
+  OperativeResultsColumn,
+} from "@/components/investments/fair-value/operative-dcf-panel";
+import { QualityMoatPanel } from "@/components/investments/fair-value/quality-moat-panel";
+import {
+  InfoTip,
+  ValuationThermometer,
+  formatCompactUsd,
+} from "@/components/investments/fair-value/valuation-thermometer";
+import { Badge, Card, CardContent, CardHeader } from "@/components/ui/primitives";
 import { useInvestments } from "@/context/investments-context";
 import { POPULAR_ASSETS_CATALOG } from "@/lib/investments/catalog";
 import {
@@ -54,8 +51,6 @@ import type {
   FairValueProfile,
   LiveTickerPrice,
   OperativeValuationInputs,
-  QualityLabel,
-  QualityPillarStatus,
   SavedValuation,
   ValuationConviction,
   ValuationMoat,
@@ -71,244 +66,19 @@ interface QuickTickerOption {
   inPortfolio: boolean;
 }
 
-function formatCompactUsd(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  const abs = Math.abs(value);
-  const sign = value < 0 ? "-" : "";
-  if (abs >= 1e12) return `${sign}U$S ${(abs / 1e12).toFixed(2)}T`;
-  if (abs >= 1e9) return `${sign}U$S ${(abs / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${sign}U$S ${(abs / 1e6).toFixed(1)}M`;
-  return `${sign}${formatMoney(abs, "USD")}`;
-}
-
-function formatPct(decimalVal: number, showPlus = false): string {
-  const pct = decimalVal * 100;
-  const sign = showPlus && pct > 0 ? "+" : "";
-  return `${sign}${pct.toFixed(1)}%`;
-}
-
-function InfoTip({ text }: { text: string }) {
-  return (
-    <span
-      title={text}
-      className="inline-flex cursor-help items-center text-[#747b88] transition hover:text-indigo-600 dark:text-[#9ca3af] dark:hover:text-indigo-400"
-    >
-      <HelpCircle className="h-3.5 w-3.5" />
-    </span>
-  );
-}
-
-function PillarDot({ status }: { status: QualityPillarStatus }) {
-  const cls =
-    status === "BUENO"
-      ? "bg-emerald-500"
-      : status === "REGULAR"
-        ? "bg-amber-500"
-        : "bg-rose-500";
-  return <span className={cn("inline-block h-2 w-2 shrink-0 rounded-full", cls)} />;
-}
-
-function qualityBadgeVariant(
-  label: QualityLabel
-): "success" | "warning" | "danger" {
-  if (label === "ALTA") return "success";
-  if (label === "TRAMPA") return "danger";
-  return "warning";
-}
-
-function qualityBadgeText(label: QualityLabel): string {
-  if (label === "ALTA") return "Calidad Alta";
-  if (label === "TRAMPA") return "Alerta Trampa de Valor";
-  return "Calidad Aceptable";
-}
-
-function ValuationThermometer({
-  currentPrice,
-  fairValue,
-  overvaluedThreshold,
-  marginOfSafety,
-  upsidePotential,
-  meetsTargetMoS,
-  targetMoS,
-  projectedCAGR,
-  projectedPriceYear10,
-  externalRefUsd,
-  externalRefSource,
-}: {
-  currentPrice: number;
-  fairValue: number;
-  overvaluedThreshold: number;
-  marginOfSafety: number;
-  upsidePotential: number;
-  meetsTargetMoS: boolean;
-  targetMoS: number;
-  projectedCAGR?: number | null;
-  projectedPriceYear10?: number | null;
-  externalRefUsd?: number | null;
-  externalRefSource?: string | null;
-}) {
-  const isDiscount = marginOfSafety >= 0.05;
-  const isOvervalued = marginOfSafety <= -0.05;
-
-  const statusHeadline = isDiscount
-    ? meetsTargetMoS
-      ? "Con descuento (cumple objetivo)"
-      : "Con descuento"
-    : isOvervalued
-      ? "Sobrevalorada"
-      : "Cerca del precio justo";
-
-  const statusColor = isDiscount
-    ? "text-emerald-700 dark:text-emerald-400"
-    : isOvervalued
-      ? "text-rose-600 dark:text-rose-400"
-      : "text-amber-700 dark:text-amber-400";
-
-  // Posiciones relativas (0 = barato abajo, 100 = muy caro arriba)
-  const scaleMin = Math.max(0, Math.min(currentPrice, fairValue * 0.55));
-  const scaleMax = Math.max(currentPrice * 1.1, overvaluedThreshold * 1.15, 1);
-  const toBottomPct = (val: number) =>
-    Math.max(4, Math.min(96, ((val - scaleMin) / (scaleMax - scaleMin)) * 100));
-
-  const pricePos = toBottomPct(currentPrice);
-  const fvPos = toBottomPct(fairValue);
-  const overPos = toBottomPct(overvaluedThreshold);
-
-  return (
-    <div className="flex h-full flex-col justify-between gap-4 bg-[#faf9f6]/75 p-5 dark:bg-[#171d29]/50">
-      <div>
-        <span className="text-xs font-medium text-[#747b88] dark:text-[#9ca3af]">
-          ¿Está barata?
-        </span>
-        <p className={cn("mt-0.5 text-lg font-extrabold tracking-tight", statusColor)}>
-          {statusHeadline}
-        </p>
-        <p className="font-mono-num mt-0.5 text-xs text-[#49505b] dark:text-[#d1d5db]">
-          <strong>{formatPct(marginOfSafety, true)}</strong> margen de seguridad{" "}
-          <span className="text-[#747b88] dark:text-[#9ca3af]">
-            (obj. {(targetMoS * 100).toFixed(0)}%) · Upside{" "}
-            {formatPct(upsidePotential, true)}
-          </span>
-        </p>
-      </div>
-
-      {/* Termómetro vertical de precios */}
-      <div className="relative my-1 flex items-stretch gap-4">
-        <div className="relative h-36 w-3 shrink-0 overflow-hidden rounded-full bg-gradient-to-t from-emerald-500/80 via-amber-400/75 to-rose-500/80 dark:from-emerald-500/70 dark:via-amber-400/65 dark:to-rose-500/75">
-          <div
-            style={{ bottom: `${pricePos}%` }}
-            className="absolute left-1/2 h-3 w-3 -translate-x-1/2 translate-y-1/2 rounded-full border-2 border-white bg-[#111318] shadow dark:border-[#11161f] dark:bg-white"
-          />
-        </div>
-
-        <div className="relative h-36 flex-1 text-xs">
-          <div
-            style={{ bottom: `${overPos}%` }}
-            className="absolute right-0 left-0 flex translate-y-1/2 items-center gap-1.5 text-[11px] text-[#747b88] dark:text-[#9ca3af]"
-          >
-            <span className="h-px w-3 bg-rose-400" />
-            <span className="font-mono-num font-semibold text-rose-700 dark:text-rose-400">
-              {formatMoney(overvaluedThreshold, "USD")}
-            </span>
-            <span>Sobrevalorada</span>
-          </div>
-
-          <div
-            style={{ bottom: `${fvPos}%` }}
-            className="absolute right-0 left-0 flex translate-y-1/2 items-center gap-1.5 text-xs"
-          >
-            <span className="h-0.5 w-3 bg-[#111318] dark:bg-white" />
-            <span className="font-mono-num font-extrabold text-[#111318] dark:text-[#f3f4f6]">
-              {formatMoney(fairValue, "USD")}
-            </span>
-            <span className="font-semibold text-[#49505b] dark:text-[#d1d5db]">
-              Fair Value
-            </span>
-          </div>
-
-          <div
-            style={{ bottom: `${pricePos}%` }}
-            className="absolute right-0 left-0 flex translate-y-1/2 items-center gap-1.5 text-xs"
-          >
-            <span className="h-0.5 w-3 bg-indigo-600 dark:bg-indigo-400" />
-            <span className="font-mono-num font-bold text-indigo-700 dark:text-indigo-300">
-              {formatMoney(currentPrice, "USD")}
-            </span>
-            <span className="font-semibold text-indigo-700 dark:text-indigo-300">
-              Hoy
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        {externalRefUsd && externalRefUsd > 0 && (
-          <div className="flex items-center justify-between rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]">
-            <span className="text-[#747b88] dark:text-[#9ca3af]">
-              Ref. {externalRefSource?.trim() || "Externa"}
-            </span>
-            <div className="font-mono-num text-right">
-              <span className="font-bold text-[#111318] dark:text-[#f3f4f6]">
-                {formatMoney(externalRefUsd, "USD")}
-              </span>
-              <span
-                className={cn(
-                  "ml-1.5 text-[11px] font-semibold",
-                  externalRefUsd >= currentPrice
-                    ? "text-emerald-700 dark:text-emerald-400"
-                    : "text-rose-600 dark:text-rose-400"
-                )}
-              >
-                ({formatPct((externalRefUsd - currentPrice) / externalRefUsd, true)} MoS)
-              </span>
-            </div>
-          </div>
-        )}
-
-        {projectedCAGR !== null && projectedCAGR !== undefined && (
-          <div className="flex items-center justify-between rounded-xl border border-[#e2dfd6] bg-white px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#11161f]">
-            <span className="text-[#747b88] dark:text-[#9ca3af]">
-              Retorno est. 10 años (PER salida)
-            </span>
-            <div className="text-right">
-              <span
-                className={cn(
-                  "font-mono-num block font-extrabold",
-                  projectedCAGR >= 0.12
-                    ? "text-emerald-700 dark:text-emerald-400"
-                    : projectedCAGR >= 0.07
-                      ? "text-[#111318] dark:text-[#f3f4f6]"
-                      : "text-rose-600 dark:text-rose-400"
-                )}
-              >
-                {formatPct(projectedCAGR)} anual
-              </span>
-              {projectedPriceYear10 ? (
-                <span className="font-mono-num text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                  Año 10: {formatMoney(projectedPriceYear10, "USD")}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function FairValueView({ initialTicker }: { initialTicker?: string }) {
   const {
     assets,
     portfolioSummary,
     valuations,
     latestRatesMap,
+    cedearRatiosMap,
     saveValuation,
     toggleValuationFavorite,
     deleteValuation,
     showToast,
   } = useInvestments();
 
-  // Opciones rápidas combinando cartera del usuario + catálogo popular (CEDEARs, ETFs, Acciones US)
   const quickOptions = useMemo<QuickTickerOption[]>(() => {
     const map = new Map<string, QuickTickerOption>();
 
@@ -327,7 +97,8 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
           : "OPERATIVA";
       map.set(tickerUsa, {
         tickerUsa,
-        tickerCedear: a.asset_class === "CEDEAR" || a.asset_class === "ETF" ? a.ticker : null,
+        tickerCedear:
+          a.asset_class === "CEDEAR" || a.asset_class === "ETF" ? a.ticker : null,
         nombre: a.nombre,
         ratioCedear: a.ratio_cedear,
         profile: prof,
@@ -351,16 +122,22 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
           : "OPERATIVA";
       map.set(tickerUsa, {
         tickerUsa,
-        tickerCedear: seed.asset_class === "CEDEAR" || seed.asset_class === "ETF" ? seed.ticker : null,
+        tickerCedear:
+          seed.asset_class === "CEDEAR" || seed.asset_class === "ETF"
+            ? seed.ticker
+            : null,
         nombre: seed.nombre,
-        ratioCedear: seed.ratio_cedear ?? null,
+        ratioCedear:
+          cedearRatiosMap[seed.ticker.toUpperCase()] ??
+          seed.ratio_cedear ??
+          null,
         profile: prof,
         inPortfolio: false,
       });
     }
 
     return Array.from(map.values());
-  }, [assets]);
+  }, [assets, cedearRatiosMap]);
 
   const [tickerInput, setTickerInput] = useState("MELI");
   const [activeTicker, setActiveTicker] = useState("MELI");
@@ -373,8 +150,9 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Inputs por perfil
-  const [opInputs, setOpInputs] = useState<OperativeValuationInputs | null>(null);
+  const [opInputs, setOpInputs] = useState<OperativeValuationInputs | null>(
+    null
+  );
   const [bankInputs, setBankInputs] = useState<BankValuationInputs | null>(null);
   const [etfInputs, setEtfInputs] = useState<EtfValuationInputs | null>(null);
 
@@ -389,7 +167,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
   const [isFavorite, setIsFavorite] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Precios live para todas las valuaciones del Radar
   const [livePrices, setLivePrices] = useState<Record<string, LiveTickerPrice>>(
     {}
   );
@@ -460,7 +237,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
     [valuations, showToast]
   );
 
-  // Cargar precios live de las valuaciones guardadas al abrir o sumar nuevas
   const valuationTickersKey = useMemo(
     () =>
       Array.from(new Set(valuations.map((v) => v.ticker.toUpperCase())))
@@ -505,7 +281,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
       const clean = rawTicker.trim().toUpperCase();
       if (!clean) return;
 
-      // Resolver alias de CEDEAR (ej. BRKB -> BRK-B)
       const known = quickOptions.find(
         (o) => o.tickerUsa === clean || o.tickerCedear === clean
       );
@@ -550,7 +325,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
           const savedProfile = savedToRestore.valuation_profile;
           setProfile(savedProfile);
           applySavedRadarMeta(savedToRestore);
-          // Inicializar todos los perfiles en Auto y pisar el guardado con el precio actual live
           const autoOp = deriveAutoOperativeInputs(snap);
           const autoBank = deriveAutoBankInputs(snap);
           const autoEtf = deriveAutoEtfInputs(snap);
@@ -595,7 +369,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
     [applySavedRadarMeta, applySnapshotDefaults, quickOptions, valuations]
   );
 
-  // Cargar activo inicial (parámetro URL ?ticker=, última valuación guardada o MELI)
   useEffect(() => {
     const requested = initialTicker?.trim().toUpperCase();
     if (requested) {
@@ -650,7 +423,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
     return Number.isFinite(n) && n > 0 ? n : null;
   }, [externalRefUsdInput]);
 
-  // Resumen unificado del perfil activo (para Termómetro, CEDEAR equiv. y Guardar)
   const activeSummary = useMemo(() => {
     if (profile === "OPERATIVA" && opResult && opInputs) {
       return {
@@ -872,7 +644,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
             </div>
           </div>
 
-          {/* Lista rápida desplegable */}
           {showQuickPicker && (
             <div className="grid max-h-52 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-2.5 sm:grid-cols-3 lg:grid-cols-5 dark:border-[#2a3446] dark:bg-[#171d29]/60">
               {quickOptions.map((opt) => (
@@ -895,7 +666,13 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                       {opt.tickerUsa}
                     </span>
                     <span className="text-[10px] font-medium text-[#747b88] dark:text-[#9ca3af]">
-                      {opt.inPortfolio ? "Cartera" : opt.profile === "ETF" ? "ETF" : opt.profile === "BANCO" ? "Banco" : "CEDEAR"}
+                      {opt.inPortfolio
+                        ? "Cartera"
+                        : opt.profile === "ETF"
+                          ? "ETF"
+                          : opt.profile === "BANCO"
+                            ? "Banco"
+                            : "CEDEAR"}
                     </span>
                   </div>
                   <p className="truncate text-[11px] text-[#747b88] dark:text-[#9ca3af]">
@@ -926,11 +703,10 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
         </Card>
       )}
 
-      {/* FICHA PRINCIPAL + TERMÓMETRO ¿ESTÁ BARATA? */}
+      {/* FICHA PRINCIPAL + TERMÓMETRO */}
       {snapshot && activeSummary && (
         <Card className="overflow-hidden">
           <div className="grid grid-cols-1 divide-y divide-[#e2dfd6] lg:grid-cols-12 lg:divide-x lg:divide-y-0 dark:divide-[#1f2735]">
-            {/* IZQUIERDA: IDENTIDAD, PRECIO, RANGO 52 SEM Y EQUIVALENCIA CEDEAR */}
             <div className="flex flex-col justify-between gap-4 p-5 sm:p-6 lg:col-span-7">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -998,7 +774,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                     </p>
                   </div>
 
-                  {/* Barra rango 52 semanas */}
                   {snapshot.fiftyTwoWeekLow &&
                     snapshot.fiftyTwoWeekHigh &&
                     snapshot.fiftyTwoWeekHigh > snapshot.fiftyTwoWeekLow && (
@@ -1037,7 +812,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                 </div>
               </div>
 
-              {/* Métricas rápidas del mercado */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-2.5 dark:border-[#1f2735] dark:bg-[#171d29]">
                   <span className="block text-[11px] text-[#747b88] dark:text-[#9ca3af]">
@@ -1052,9 +826,13 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                     P/E actual / Fwd
                   </span>
                   <span className="font-mono-num text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
-                    {snapshot.trailingPE ? `${snapshot.trailingPE.toFixed(1)}x` : "—"}
+                    {snapshot.trailingPE
+                      ? `${snapshot.trailingPE.toFixed(1)}x`
+                      : "—"}
                     {" / "}
-                    {snapshot.forwardPE ? `${snapshot.forwardPE.toFixed(1)}x` : "—"}
+                    {snapshot.forwardPE
+                      ? `${snapshot.forwardPE.toFixed(1)}x`
+                      : "—"}
                   </span>
                 </div>
                 <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-2.5 dark:border-[#1f2735] dark:bg-[#171d29]">
@@ -1081,16 +859,20 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                 </div>
               </div>
 
-              {/* Equivalencia CEDEAR en $ y U$S (D) */}
               {ratioCedear && activeSummary.valid && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/70 bg-indigo-50/40 px-3.5 py-2.5 text-xs dark:border-indigo-900/60 dark:bg-indigo-950/25">
                   <span className="font-semibold text-indigo-950 dark:text-indigo-200">
-                    Equivalencia CEDEAR ({matchedOption?.tickerCedear ?? snapshot.ticker} · {ratioCedear}:1)
+                    Equivalencia CEDEAR (
+                    {matchedOption?.tickerCedear ?? snapshot.ticker} ·{" "}
+                    {ratioCedear}:1)
                   </span>
                   <span className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
                     Fair Value:{" "}
                     <strong>
-                      {formatMoney((activeSummary.fairValue / ratioCedear) * cclRate, "ARS")}
+                      {formatMoney(
+                        (activeSummary.fairValue / ratioCedear) * cclRate,
+                        "ARS"
+                      )}
                     </strong>{" "}
                     ·{" "}
                     <strong>
@@ -1107,7 +889,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
               )}
             </div>
 
-            {/* DERECHA: TERMÓMETRO ¿ESTÁ BARATA? */}
             <div className="lg:col-span-5">
               {activeSummary.valid ? (
                 <ValuationThermometer
@@ -1139,108 +920,32 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
         </Card>
       )}
 
-      {/* CALIDAD DEL NEGOCIO (0-100) EN 4 PREGUNTAS + FILTRO ANTI-TRAMPA */}
       {quality && (
-        <Card
-          className={cn(
-            quality.isValueTrapRisk &&
-              "border-rose-300 dark:border-rose-800/80"
-          )}
-        >
-          <CardHeader className="flex flex-col gap-2 pb-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              {quality.isValueTrapRisk ? (
-                <ShieldAlert className="h-4 w-4 text-rose-600 dark:text-rose-400" />
-              ) : (
-                <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              )}
-              <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Calidad del negocio
-              </h3>
-              <Badge variant={qualityBadgeVariant(quality.label)}>
-                {qualityBadgeText(quality.label)} · {quality.score}/100
-              </Badge>
-            </div>
-            <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-              {quality.headline}
-            </p>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {quality.pillars.map((p) => (
-                <div
-                  key={p.id}
-                  className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#1f2735] dark:bg-[#171d29]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#111318] dark:text-[#f3f4f6]">
-                      {p.question}
-                    </span>
-                    <span className="font-mono-num text-[11px] font-semibold text-[#747b88] dark:text-[#9ca3af]">
-                      {p.score}/{p.maxScore}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                    <PillarDot status={p.status} />
-                    <span>{p.verdict}</span>
-                  </p>
-                  <p className="mt-1 text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                    {p.detail}
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            {/* Alertas Anti-Trampa + Guardrails del motor */}
-            {(quality.redFlags.length > 0 ||
-              (activeSummary && activeSummary.warnings.length > 0)) && (
-              <div
-                className={cn(
-                  "rounded-xl border p-3.5 text-xs",
-                  quality.redFlags.length > 0
-                    ? "border-rose-300 bg-rose-50/70 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/35 dark:text-rose-200"
-                    : "border-amber-300 bg-amber-50/70 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200"
-                )}
-              >
-                <div className="flex items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="space-y-1">
-                    <p className="font-bold">
-                      {quality.redFlags.length > 0
-                        ? "Alertas Anti-Trampa de Valor y validaciones"
-                        : "Validaciones del modelo"}
-                    </p>
-                    <ul className="list-disc space-y-0.5 pl-4">
-                      {quality.redFlags.map((rf) => (
-                        <li key={rf}>{rf}</li>
-                      ))}
-                      {(activeSummary?.warnings ?? []).map((w) => (
-                        <li key={w}>{w}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <QualityMoatPanel
+          quality={quality}
+          warnings={activeSummary?.warnings ?? []}
+        />
       )}
 
-      {/* RADIOGRAFÍA DE RATIOS COMPLETOS, PAÍS/TAX, PIOTROSKI Y ALTMAN Z */}
       {snapshot && (
         <FairValueRatiosPanel snapshot={snapshot} profile={profile} />
       )}
 
-      {/* WORKSPACE INTERACTIVO: SUPUESTOS (IZQUIERDA) + ESCENARIOS / MATRIZ 5×5 / FLUJOS (DERECHA) */}
+      {/* WORKSPACE INTERACTIVO */}
       {snapshot && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-          {/* COLUMNA IZQUIERDA: SUPUESTOS EDITABLES */}
           <Card className="lg:col-span-5">
             <CardHeader className="flex flex-row items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                 <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                  Supuestos ({profile === "OPERATIVA" ? "DCF 2 etapas" : profile === "BANCO" ? "P/B + ROE" : "Múltiplo ETF"})
+                  Supuestos (
+                  {profile === "OPERATIVA"
+                    ? "DCF 2 etapas"
+                    : profile === "BANCO"
+                      ? "P/B + ROE"
+                      : "Múltiplo ETF"}
+                  )
                 </h3>
               </div>
               <button
@@ -1254,556 +959,30 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
             </CardHeader>
 
             <CardContent className="space-y-4">
-              {/* PERFIL OPERATIVA */}
               {profile === "OPERATIVA" && opInputs && (
-                <>
-                  {/* Margen normalizado */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <label className="flex items-center gap-1.5 font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Margen normalizado (FCF)
-                        <InfoTip text="Porcentaje de los ingresos que la empresa convierte en flujo de caja libre en un año normal. Evita distorsiones si hoy está reinvirtiendo fuerte." />
-                      </label>
-                      <span className="font-mono-num font-bold">
-                        {(opInputs.normalizedMargin * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min="1"
-                      max="45"
-                      step="0.5"
-                      value={Number((opInputs.normalizedMargin * 100).toFixed(1))}
-                      onChange={(e) =>
-                        setOpInputs({
-                          ...opInputs,
-                          normalizedMargin: Number(e.target.value) / 100,
-                        })
-                      }
-                      className="w-full accent-indigo-600"
-                    />
-                  </div>
-
-                  {/* Crecimiento años 1-5 y 6-10 */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <label className="flex items-center gap-1 font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                          Crec. años 1–5
-                          <InfoTip text="Tasa anual compuesta de crecimiento esperada para los próximos 5 años." />
-                        </label>
-                        <span className="font-mono-num font-bold">
-                          {(opInputs.growthStage1 * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min="-5"
-                        max="35"
-                        step="0.5"
-                        value={Number((opInputs.growthStage1 * 100).toFixed(1))}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            growthStage1: Number(e.target.value) / 100,
-                          })
-                        }
-                        className="w-full accent-indigo-600"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <label className="flex items-center gap-1 font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                          Crec. años 6–10
-                          <InfoTip text="Crecimiento moderado en la segunda etapa a medida que el negocio madura." />
-                        </label>
-                        <span className="font-mono-num font-bold">
-                          {(opInputs.growthStage2 * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="25"
-                        step="0.5"
-                        value={Number((opInputs.growthStage2 * 100).toFixed(1))}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            growthStage2: Number(e.target.value) / 100,
-                          })
-                        }
-                        className="w-full accent-indigo-600"
-                      />
-                    </div>
-                  </div>
-
-                  {/* WACC y Tasa terminal */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        WACC / Descuento (%)
-                        <InfoTip text="Tasa de retorno anual mínima que exigís por el riesgo de invertir en esta empresa (ej. 9% en EE.UU. estable, 10,5%-12% en emergentes)." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.15"
-                        min="3"
-                        max="25"
-                        value={Number((opInputs.wacc * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            wacc: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Tasa terminal (%)
-                        <InfoTip text="Crecimiento perpetuo a partir del año 10. Por prudencia suele ir entre 1,5% y 3% (inflación/PBI largo plazo)." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.25"
-                        min="0"
-                        max="6"
-                        value={Number((opInputs.terminalGrowth * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            terminalGrowth: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-
-                  {/* PER salida, Recompra/Dilución, Margen objetivo */}
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        PER año 10
-                        <InfoTip text="Múltiplo P/E conservador al año 10 para estimar el CAGR compuesto." />
-                      </label>
-                      <input
-                        type="number"
-                        step="1"
-                        min="5"
-                        max="45"
-                        value={opInputs.exitPER}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            exitPER: Math.max(1, Number(e.target.value) || 15),
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Recompra (%)
-                        <InfoTip text="Positivo = recompra anual de acciones. Negativo = dilución (emite acciones)." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.25"
-                        min="-15"
-                        max="15"
-                        value={Number((opInputs.buybackRate * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            buybackRate: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        MoS obj. (%)
-                        <InfoTip text="Margen de seguridad mínimo deseado antes de comprar (ej. 20% desarrollados, 30% emergentes)." />
-                      </label>
-                      <input
-                        type="number"
-                        step="5"
-                        min="0"
-                        max="60"
-                        value={Math.round(opInputs.targetMoS * 100)}
-                        onChange={(e) =>
-                          setOpInputs({
-                            ...opInputs,
-                            targetMoS: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Toggle Híbrido Fintech (ignorar caja/deuda neta) */}
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-3 py-2 text-xs dark:border-[#2a3446] dark:bg-[#171d29]">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(opInputs.ignoreNetDebt)}
-                      onChange={(e) =>
-                        setOpInputs({
-                          ...opInputs,
-                          ignoreNetDebt: e.target.checked,
-                        })
-                      }
-                      className="mt-0.5 h-4 w-4 rounded accent-indigo-600"
-                    />
-                    <span>
-                      <strong className="block font-semibold text-[#111318] dark:text-[#f3f4f6]">
-                        Ignorar caja / deuda neta (híbrido Fintech)
-                      </strong>
-                      <span className="text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                        Útil en empresas con brazo crediticio (ej. MELI, PYPL)
-                        donde la deuda fondea préstamos.
-                      </span>
-                    </span>
-                  </label>
-
-                  {/* Override manual de datos del balance */}
-                  <div className="border-t border-[#e2dfd6] pt-3 dark:border-[#1f2735]">
-                    <button
-                      type="button"
-                      onClick={() => setShowBalanceOverride((v) => !v)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#49505b] hover:text-[#111318] dark:text-[#9ca3af] dark:hover:text-[#f3f4f6]"
-                    >
-                      {showBalanceOverride ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                      Editar datos del balance (en millones de U$S)
-                    </button>
-
-                    {showBalanceOverride && (
-                      <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#747b88]">
-                            Ingresos TTM ($M)
-                          </label>
-                          <input
-                            type="number"
-                            step="10"
-                            value={Math.round(opInputs.revenueTTM / 1e6)}
-                            onChange={(e) =>
-                              setOpInputs({
-                                ...opInputs,
-                                revenueTTM:
-                                  Math.max(0, Number(e.target.value) || 0) * 1e6,
-                              })
-                            }
-                            className={inputClass}
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#747b88]">
-                            Acciones diluidas (M)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={Number((opInputs.dilutedShares / 1e6).toFixed(2))}
-                            onChange={(e) =>
-                              setOpInputs({
-                                ...opInputs,
-                                dilutedShares:
-                                  Math.max(0, Number(e.target.value) || 0) * 1e6,
-                              })
-                            }
-                            className={inputClass}
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#747b88]">
-                            Caja y equiv. ($M)
-                          </label>
-                          <input
-                            type="number"
-                            step="10"
-                            value={Math.round(opInputs.cashAndEquivalents / 1e6)}
-                            onChange={(e) =>
-                              setOpInputs({
-                                ...opInputs,
-                                cashAndEquivalents:
-                                  Math.max(0, Number(e.target.value) || 0) * 1e6,
-                              })
-                            }
-                            className={inputClass}
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[11px] text-[#747b88]">
-                            Deuda total ($M)
-                          </label>
-                          <input
-                            type="number"
-                            step="10"
-                            value={Math.round(opInputs.totalDebt / 1e6)}
-                            onChange={(e) =>
-                              setOpInputs({
-                                ...opInputs,
-                                totalDebt:
-                                  Math.max(0, Number(e.target.value) || 0) * 1e6,
-                              })
-                            }
-                            className={inputClass}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </>
+                <OperativeInputsFields
+                  opInputs={opInputs}
+                  setOpInputs={setOpInputs}
+                  showBalanceOverride={showBalanceOverride}
+                  setShowBalanceOverride={setShowBalanceOverride}
+                  inputClass={inputClass}
+                />
               )}
 
-              {/* PERFIL BANCO / FINANCIERA */}
               {profile === "BANCO" && bankInputs && (
-                <div className="space-y-3.5">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Valor Libros / acc. (U$S)
-                        <InfoTip text="Patrimonio neto dividido acciones (Book Value per Share). Base de valoración para bancos." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={bankInputs.bookValuePerShare}
-                        onChange={(e) =>
-                          setBankInputs({
-                            ...bankInputs,
-                            bookValuePerShare: Math.max(
-                              0,
-                              Number(e.target.value) || 0
-                            ),
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        ROE sostenible (%)
-                        <InfoTip text="Rentabilidad promedio sobre el patrimonio neto a lo largo del ciclo económico." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={Number((bankInputs.sustainableRoe * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setBankInputs({
-                            ...bankInputs,
-                            sustainableRoe: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Costo de capital Ke (%)
-                        <InfoTip text="Retorno anual mínimo exigido al capital propio del banco." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.25"
-                        value={Number((bankInputs.costOfEquity * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setBankInputs({
-                            ...bankInputs,
-                            costOfEquity: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Crecimiento perpetuo (%)
-                        <InfoTip text="Crecimiento de largo plazo del patrimonio y utilidades." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.25"
-                        value={Number((bankInputs.perpetualGrowth * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setBankInputs({
-                            ...bankInputs,
-                            perpetualGrowth: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Dividend yield (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={Number((bankInputs.dividendYield * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setBankInputs({
-                            ...bankInputs,
-                            dividendYield: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        MoS objetivo (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="5"
-                        value={Math.round(bankInputs.targetMoS * 100)}
-                        onChange={(e) =>
-                          setBankInputs({
-                            ...bankInputs,
-                            targetMoS: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <BankInputsFields
+                  bankInputs={bankInputs}
+                  setBankInputs={setBankInputs}
+                  inputClass={inputClass}
+                />
               )}
 
-              {/* PERFIL ETF */}
               {profile === "ETF" && etfInputs && (
-                <div className="space-y-3.5">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        P/E actual del índice
-                        <InfoTip text="Múltiplo precio/ganancias actual de las empresas que componen el ETF." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={etfInputs.currentPE}
-                        onChange={(e) =>
-                          setEtfInputs({
-                            ...etfInputs,
-                            currentPE: Math.max(0.1, Number(e.target.value) || 20),
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        P/E histórico referencia
-                        <InfoTip text="P/E razonable de largo plazo del índice (ej. ~19x S&P 500, ~25x Nasdaq 100)." />
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={etfInputs.referencePE}
-                        onChange={(e) =>
-                          setEtfInputs({
-                            ...etfInputs,
-                            referencePE: Math.max(0.1, Number(e.target.value) || 19),
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Dividend yield (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={Number((etfInputs.dividendYield * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setEtfInputs({
-                            ...etfInputs,
-                            dividendYield: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Crec. ganancias est. (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={Number(
-                          (etfInputs.expectedEarningsGrowth * 100).toFixed(2)
-                        )}
-                        onChange={(e) =>
-                          setEtfInputs({
-                            ...etfInputs,
-                            expectedEarningsGrowth:
-                              (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Expense ratio (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={Number((etfInputs.expenseRatio * 100).toFixed(3))}
-                        onChange={(e) =>
-                          setEtfInputs({
-                            ...etfInputs,
-                            expenseRatio: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
-                        Inflación USD est. (%)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.25"
-                        value={Number((etfInputs.inflationUsd * 100).toFixed(2))}
-                        onChange={(e) =>
-                          setEtfInputs({
-                            ...etfInputs,
-                            inflationUsd: (Number(e.target.value) || 0) / 100,
-                          })
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <EtfInputsFields
+                  etfInputs={etfInputs}
+                  setEtfInputs={setEtfInputs}
+                  inputClass={inputClass}
+                />
               )}
 
               {/* TESIS, REFERENCIA EXTERNA Y GUARDADO */}
@@ -1832,7 +1011,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                   </button>
                 </div>
 
-                {/* Estado de tesis */}
                 <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#e2dfd6] bg-[#eceae3]/60 p-1 text-[11px] dark:border-[#2a3446] dark:bg-[#171d29]">
                   {(
                     [
@@ -1861,7 +1039,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                   ))}
                 </div>
 
-                {/* Convicción + Moat manual */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
@@ -1870,7 +1047,9 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                     <select
                       value={conviction}
                       onChange={(e) =>
-                        setConviction(e.target.value as ValuationConviction | "")
+                        setConviction(
+                          e.target.value as ValuationConviction | ""
+                        )
                       }
                       className={inputClass}
                     >
@@ -1899,7 +1078,6 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
                   </div>
                 </div>
 
-                {/* Fair Value externo opcional (Morningstar / GuruFocus / RGG) */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#49505b] dark:text-[#d1d5db]">
@@ -1960,365 +1138,30 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
             </CardContent>
           </Card>
 
-          {/* COLUMNA DERECHA: ESCENARIOS + SENSIBILIDAD 5×5 + FLUJOS */}
           <div className="space-y-5 lg:col-span-7">
-            {/* RESULTADOS PERFIL OPERATIVA */}
-            {profile === "OPERATIVA" && opResult && opResult.valid && opInputs && (
-              <>
-                {/* 3 ESCENARIOS AUTOMÁTICOS */}
-                <Card>
-                  <CardHeader className="pb-2">
-                    <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                      Escenarios automáticos (DCF 2 etapas + CAGR 10 años)
-                    </h3>
-                  </CardHeader>
-                  <CardContent className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    {opResult.scenarios.map((sc) => (
-                      <div
-                        key={sc.label}
-                        className={cn(
-                          "rounded-xl border p-3 text-xs",
-                          sc.label === "Base"
-                            ? "border-indigo-300 bg-indigo-50/50 dark:border-indigo-800 dark:bg-indigo-950/30"
-                            : "border-[#e2dfd6] bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#171d29]"
-                        )}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-[#111318] dark:text-[#f3f4f6]">
-                            {sc.label}
-                          </span>
-                          <span className="font-mono-num text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                            WACC {(sc.wacc * 100).toFixed(1)}%
-                          </span>
-                        </div>
-                        <p className="font-mono-num mt-1.5 text-base font-extrabold text-[#111318] dark:text-[#f3f4f6]">
-                          {formatMoney(sc.fairValuePerShare, "USD")}
-                        </p>
-                        <p
-                          className={cn(
-                            "font-mono-num mt-0.5 text-[11px] font-semibold",
-                            sc.marginOfSafety >= 0
-                              ? "text-emerald-700 dark:text-emerald-400"
-                              : "text-rose-600 dark:text-rose-400"
-                          )}
-                        >
-                          MoS {formatPct(sc.marginOfSafety, true)} · CAGR{" "}
-                          {formatPct(sc.projectedCAGR)}
-                        </p>
-                        <p className="font-mono-num mt-1 text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                          g1 {(sc.growthStage1 * 100).toFixed(1)}% · margen{" "}
-                          {(sc.normalizedMargin * 100).toFixed(1)}%
-                        </p>
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
+            {profile === "OPERATIVA" &&
+              opResult &&
+              opResult.valid &&
+              opInputs && (
+                <OperativeResultsColumn
+                  opResult={opResult}
+                  opInputs={opInputs}
+                  showProjectionsTable={showProjectionsTable}
+                  setShowProjectionsTable={setShowProjectionsTable}
+                />
+              )}
 
-                {/* MATRIZ DE SENSIBILIDAD 5×5 */}
-                <Card>
-                  <CardHeader className="pb-2">
-                    <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                      Matriz de sensibilidad 5×5 (WACC vs. Crecimiento años 1–5)
-                    </h3>
-                    <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                      Verde = Fair Value por encima del precio actual (
-                      {formatMoney(opInputs.currentPrice, "USD")}). Celda
-                      destacada = escenario Base.
-                    </p>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-center text-[11px]">
-                        <thead>
-                          <tr>
-                            <th className="border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1.5 text-left font-semibold text-[#747b88] dark:border-[#1f2735] dark:bg-[#171d29]">
-                              WACC \ g1
-                            </th>
-                            {opResult.sensitivity.growthValues.map((g, i) => (
-                              <th
-                                key={i}
-                                className="font-mono-num border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1.5 font-semibold text-[#49505b] dark:border-[#1f2735] dark:bg-[#171d29] dark:text-[#d1d5db]"
-                              >
-                                {(g * 100).toFixed(1)}%
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {opResult.sensitivity.rows.map((row, rIdx) => (
-                            <tr key={rIdx}>
-                              <td className="font-mono-num border border-[#e2dfd6] bg-[#faf9f6] px-2 py-1.5 text-left font-semibold text-[#49505b] dark:border-[#1f2735] dark:bg-[#171d29] dark:text-[#d1d5db]">
-                                {(
-                                  opResult.sensitivity.waccValues[rIdx] * 100
-                                ).toFixed(2)}
-                                %
-                              </td>
-                              {row.map((cell, cIdx) => {
-                                const mos = cell.marginOfSafety;
-                                const bg =
-                                  cell.fairValuePerShare === null
-                                    ? "bg-[#f5f4f0] text-[#747b88] dark:bg-[#171d29]"
-                                    : mos !== null && mos >= opInputs.targetMoS
-                                      ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
-                                      : mos !== null && mos >= 0
-                                        ? "bg-emerald-50/40 text-[#111318] dark:bg-emerald-950/20 dark:text-[#f3f4f6]"
-                                        : "bg-rose-50/60 text-rose-900 dark:bg-rose-950/35 dark:text-rose-300";
-                                return (
-                                  <td
-                                    key={cIdx}
-                                    className={cn(
-                                      "font-mono-num border border-[#e2dfd6] px-2 py-1.5 dark:border-[#1f2735]",
-                                      bg,
-                                      cell.isBase &&
-                                        "font-extrabold ring-2 ring-inset ring-indigo-500"
-                                    )}
-                                  >
-                                    {cell.fairValuePerShare !== null
-                                      ? formatMoney(cell.fairValuePerShare, "USD")
-                                      : "—"}
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* GRÁFICO DE FLUJOS PROYECTADOS + PUENTE EV -> EQUITY */}
-                <Card>
-                  <CardHeader className="pb-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                          Flujos de caja proyectados (10 años)
-                        </h3>
-                        <p className="font-mono-num text-[11px] text-[#747b88] dark:text-[#9ca3af]">
-                          EV {formatCompactUsd(opResult.enterpriseValue)} · Peso
-                          Valor Terminal{" "}
-                          {(opResult.terminalValueWeight * 100).toFixed(0)}% ·
-                          Equity {formatCompactUsd(opResult.equityValue)}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowProjectionsTable((v) => !v)}
-                        className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
-                      >
-                        {showProjectionsTable ? "Ocultar tabla" : "Ver tabla"}
-                      </button>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="h-52 w-full">
-                      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                        <BarChart
-                          data={opResult.projections.map((p) => ({
-                            year: `A${p.year}`,
-                            fcfM: Number((p.fcf / 1e6).toFixed(1)),
-                            pvM: Number((p.presentValue / 1e6).toFixed(1)),
-                          }))}
-                          margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-                        >
-                          <CartesianGrid
-                            strokeDasharray="3 3"
-                            stroke="var(--border-subtle)"
-                            vertical={false}
-                          />
-                          <XAxis
-                            dataKey="year"
-                            tick={{ fontSize: 11, fill: "#747b88" }}
-                            axisLine={false}
-                            tickLine={false}
-                          />
-                          <YAxis
-                            tickFormatter={(v) => `$${v}M`}
-                            tick={{ fontSize: 11, fill: "#747b88" }}
-                            axisLine={false}
-                            tickLine={false}
-                            width={68}
-                          />
-                          <Tooltip
-                            formatter={(val, name) => [
-                              `U$S ${Number(val).toLocaleString("es-AR")}M`,
-                              name === "fcfM"
-                                ? "FCF proyectado"
-                                : "Valor presente",
-                            ]}
-                            contentStyle={{
-                              borderRadius: "12px",
-                              border: "1px solid var(--border-subtle)",
-                              backgroundColor: "var(--bg-surface)",
-                              color: "var(--text-primary)",
-                              fontSize: "12px",
-                            }}
-                          />
-                          <Bar
-                            dataKey="fcfM"
-                            fill="#4f46e5"
-                            fillOpacity={0.3}
-                            radius={[4, 4, 0, 0]}
-                          />
-                          <Bar
-                            dataKey="pvM"
-                            fill="#10b981"
-                            fillOpacity={0.85}
-                            radius={[4, 4, 0, 0]}
-                          />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-
-                    {showProjectionsTable && (
-                      <div className="overflow-x-auto rounded-xl border border-[#e2dfd6] dark:border-[#1f2735]">
-                        <table className="w-full border-collapse text-right text-xs">
-                          <thead>
-                            <tr className="border-b border-[#e2dfd6] bg-[#faf9f6] text-[11px] text-[#747b88] dark:border-[#1f2735] dark:bg-[#171d29]">
-                              <th className="px-3 py-2 text-left">Año</th>
-                              <th className="px-3 py-2">Ingresos</th>
-                              <th className="px-3 py-2">FCF proyectado</th>
-                              <th className="px-3 py-2">Valor presente</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#e2dfd6] font-mono-num dark:divide-[#1f2735]">
-                            {opResult.projections.map((p) => (
-                              <tr key={p.year}>
-                                <td className="px-3 py-1.5 text-left font-semibold">
-                                  Año {p.year}
-                                </td>
-                                <td className="px-3 py-1.5">
-                                  {formatCompactUsd(p.revenue)}
-                                </td>
-                                <td className="px-3 py-1.5">
-                                  {formatCompactUsd(p.fcf)}
-                                </td>
-                                <td className="px-3 py-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                                  {formatCompactUsd(p.presentValue)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </>
-            )}
-
-            {/* RESULTADOS PERFIL BANCO */}
             {profile === "BANCO" && bankResult && bankResult.valid && (
-              <Card>
-                <CardHeader className="pb-2">
-                  <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                    Valuación de Bancos (P/B Justificado por ROE)
-                  </h3>
-                  <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                    P/B actual{" "}
-                    <strong className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
-                      {bankResult.currentPB.toFixed(2)}x
-                    </strong>{" "}
-                    vs. P/B justificado{" "}
-                    <strong className="font-mono-num text-indigo-700 dark:text-indigo-400">
-                      {bankResult.justifiedPB.toFixed(2)}x
-                    </strong>{" "}
-                    · Retorno estimado{" "}
-                    <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
-                      {formatPct(bankResult.expectedAnnualReturn)} anual
-                    </strong>
-                  </p>
-                </CardHeader>
-                <CardContent className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  {bankResult.scenarios.map((sc) => (
-                    <div
-                      key={sc.label}
-                      className={cn(
-                        "rounded-xl border p-3 text-xs",
-                        sc.label === "Base"
-                          ? "border-indigo-300 bg-indigo-50/50 dark:border-indigo-800 dark:bg-indigo-950/30"
-                          : "border-[#e2dfd6] bg-[#faf9f6] dark:border-[#1f2735] dark:bg-[#171d29]"
-                      )}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold">{sc.label}</span>
-                        <span className="font-mono-num text-[11px] text-[#747b88]">
-                          P/B {sc.justifiedPB.toFixed(2)}x
-                        </span>
-                      </div>
-                      <p className="font-mono-num mt-1.5 text-base font-extrabold">
-                        {formatMoney(sc.fairValuePerShare, "USD")}
-                      </p>
-                      <p
-                        className={cn(
-                          "font-mono-num mt-0.5 text-[11px] font-semibold",
-                          sc.marginOfSafety >= 0
-                            ? "text-emerald-700 dark:text-emerald-400"
-                            : "text-rose-600 dark:text-rose-400"
-                        )}
-                      >
-                        MoS {formatPct(sc.marginOfSafety, true)}
-                      </p>
-                      <p className="font-mono-num mt-1 text-[10px] text-[#747b88]">
-                        ROE {(sc.roe * 100).toFixed(1)}% · Ke{" "}
-                        {(sc.costOfEquity * 100).toFixed(1)}%
-                      </p>
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
+              <BankResultsCard bankResult={bankResult} />
             )}
 
-            {/* RESULTADOS PERFIL ETF */}
             {profile === "ETF" && etfResult && etfResult.valid && (
-              <Card>
-                <CardHeader className="pb-2">
-                  <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                    Análisis del ETF (Rendimiento esperado y costo acumulado)
-                  </h3>
-                </CardHeader>
-                <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-xs dark:border-[#1f2735] dark:bg-[#171d29]">
-                    <span className="block text-[11px] text-[#747b88]">
-                      Earnings Yield (1/PE)
-                    </span>
-                    <span className="font-mono-num mt-1 block text-base font-extrabold">
-                      {formatPct(etfResult.earningsYield)}
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-xs dark:border-[#1f2735] dark:bg-[#171d29]">
-                    <span className="block text-[11px] text-[#747b88]">
-                      Retorno nominal est.
-                    </span>
-                    <span className="font-mono-num mt-1 block text-base font-extrabold text-emerald-700 dark:text-emerald-400">
-                      {formatPct(etfResult.expectedNominalReturn)}
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-xs dark:border-[#1f2735] dark:bg-[#171d29]">
-                    <span className="block text-[11px] text-[#747b88]">
-                      Retorno real (sobre infl.)
-                    </span>
-                    <span className="font-mono-num mt-1 block text-base font-extrabold">
-                      {formatPct(etfResult.expectedRealReturn)}
-                    </span>
-                  </div>
-                  <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 text-xs dark:border-[#1f2735] dark:bg-[#171d29]">
-                    <span className="block text-[11px] text-[#747b88]">
-                      Impacto comisiones 20a
-                    </span>
-                    <span className="font-mono-num mt-1 block text-base font-extrabold">
-                      -{(etfResult.feeDrag20Y * 100).toFixed(1)}%
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
+              <EtfResultsCard etfResult={etfResult} />
             )}
           </div>
         </div>
       )}
 
-      {/* RADAR LIVE DE VALUACIONES GUARDADAS (ESTILO RGG PLUS) */}
       <FairValueRadarSection
         valuations={valuations}
         livePrices={livePrices}
@@ -2327,7 +1170,9 @@ export function FairValueView({ initialTicker }: { initialTicker?: string }) {
         ownedTickers={ownedTickers}
         cclRate={cclRate}
         activeTicker={activeTicker}
-        onSelectValuation={(val) => void fetchFundamentals(val.ticker, false, val)}
+        onSelectValuation={(val) =>
+          void fetchFundamentals(val.ticker, false, val)
+        }
         onToggleFavorite={toggleValuationFavorite}
         onDeleteValuation={deleteValuation}
         onRefreshPrices={() => void refreshRadarPrices(true)}

@@ -44,7 +44,7 @@ export const ASSET_CLASS_META: Record<InvestmentAssetClass, AssetClassMetadata> 
       "bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70",
     defaultQuoteUnitDivisor: 1,
     defaultCurrency: "ARS",
-    defaultFxType: "CCL",
+    defaultFxType: "MEP",
     defaultValuationProfile: "OPERATIVA",
     unitLabel: "un.",
   },
@@ -58,7 +58,7 @@ export const ASSET_CLASS_META: Record<InvestmentAssetClass, AssetClassMetadata> 
       "bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70",
     defaultQuoteUnitDivisor: 1,
     defaultCurrency: "ARS",
-    defaultFxType: "CCL",
+    defaultFxType: "MEP",
     defaultValuationProfile: "ETF",
     unitLabel: "un.",
   },
@@ -163,12 +163,15 @@ export const ASSET_CLASS_META: Record<InvestmentAssetClass, AssetClassMetadata> 
 };
 
 export const DEFAULT_INVESTMENT_SETTINGS: InvestmentSettings = {
-  dolar_referencia: "CCL",
+  dolar_referencia: "MEP",
   moneda_display: "USD",
   comision_broker_pct: 0.5,
   derechos_mercado_pct: 0.08,
   iva_comisiones_pct: 21,
   swr_default_pct: 4,
+  featured_watchlist: [],
+  telegram_alerts_enabled: true,
+  target_weights_json: {},
 };
 
 export function calculateEstimatedBrokerFee(
@@ -853,7 +856,7 @@ export const POPULAR_ASSETS_CATALOG: CatalogAssetSeed[] = [
     asset_class: "ETF",
     valuation_profile: "ETF",
     moneda_cotizacion: "ARS",
-    ratio_cedear: 20,
+    ratio_cedear: 60,
     sector: "Índice USA",
   },
   {

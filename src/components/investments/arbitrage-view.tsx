@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  BarChart3,
   CheckCircle2,
+  Coins,
   Loader2,
   RefreshCw,
   Search,
@@ -18,6 +20,10 @@ import {
 } from "@/components/ui/primitives";
 import { useInvestments } from "@/context/investments-context";
 import { calculateCedearArbitrage } from "@/lib/investments/arbitrage-engine";
+import type {
+  ArbitrageScanRow,
+  MepBondMonitorRow,
+} from "@/lib/investments/arbitrage-scanner";
 import {
   ASSET_CLASS_META,
   calculateEstimatedBrokerFee,
@@ -73,7 +79,7 @@ function findOptionByTicker(
 }
 
 export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
-  const { assets, settings, latestRatesMap } = useInvestments();
+  const { assets, settings, latestRatesMap, cedearRatiosMap } = useInvestments();
 
   const defaultFeePct = useMemo(
     () => calculateEstimatedBrokerFee(100, settings).effectiveRatePct,
@@ -120,7 +126,10 @@ export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
         tickerUsa: seed.ticker_usa ?? null,
         nombre: seed.nombre,
         assetClass: cls,
-        ratioCedear: seed.ratio_cedear ?? null,
+        ratioCedear:
+          cedearRatiosMap[seed.ticker.toUpperCase()] ??
+          seed.ratio_cedear ??
+          null,
         quoteUnitDivisor:
           seed.quote_unit_divisor ??
           ASSET_CLASS_META[cls].defaultQuoteUnitDivisor,
@@ -129,7 +138,7 @@ export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
     }
 
     return Array.from(map.values());
-  }, [assets]);
+  }, [assets, cedearRatiosMap]);
 
   const [classFilter, setClassFilter] = useState<ArbitrageAssetClass | "ALL">(
     "ALL"
@@ -151,6 +160,83 @@ export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
   const [amountStr, setAmountStr] = useState("1000");
   const [fundingSource, setFundingSource] =
     useState<ArbitrageFundingSource>("AMBAS");
+
+  // Pestañas v4: Calculadora Individual | Escáner Multi-Ticker | Monitor Bonos MEP
+  const [activeTab, setActiveTab] = useState<
+    "CALCULADORA" | "SCANNER" | "BONOS_MEP"
+  >("CALCULADORA");
+  const [scanRows, setScanRows] = useState<ArbitrageScanRow[]>([]);
+  const [mepBondRows, setMepBondRows] = useState<MepBondMonitorRow[]>([]);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanAt, setScanAt] = useState<string | null>(null);
+  const [scanFilter, setScanFilter] = useState<
+    "ALL" | "PORTFOLIO" | "CEDEAR" | "BONO" | "ON"
+  >("ALL");
+  const [maxSpread3Pct, setMaxSpread3Pct] = useState(false);
+
+  const runMarketScan = useCallback(
+    async (forceRefresh = false) => {
+      setScanLoading(true);
+      try {
+        const res = await fetch("/api/investments/arbitrage-scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            forceRefresh,
+            settings,
+            userAssets: assets,
+            ratesMap: latestRatesMap,
+            referenceAmountUsd: 1000,
+          }),
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          rows?: ArbitrageScanRow[];
+          mepBonds?: MepBondMonitorRow[];
+          scannedAt?: string;
+        };
+        if (json.ok) {
+          setScanRows(json.rows ?? []);
+          setMepBondRows(json.mepBonds ?? []);
+          setScanAt(json.scannedAt ?? new Date().toISOString());
+        }
+      } finally {
+        setScanLoading(false);
+      }
+    },
+    [settings, assets, latestRatesMap]
+  );
+
+  useEffect(() => {
+    if (
+      (activeTab === "SCANNER" || activeTab === "BONOS_MEP") &&
+      scanRows.length === 0 &&
+      !scanLoading
+    ) {
+      void runMarketScan(false);
+    }
+  }, [activeTab, scanRows.length, scanLoading, runMarketScan]);
+
+  const filteredScanRows = useMemo(() => {
+    return scanRows
+      .filter((r) => {
+        if (scanFilter === "PORTFOLIO" && !r.inPortfolio) return false;
+        if (
+          (scanFilter === "CEDEAR" ||
+            scanFilter === "BONO" ||
+            scanFilter === "ON") &&
+          r.assetClass !== scanFilter
+        ) {
+          return false;
+        }
+        if (maxSpread3Pct && r.maxSpreadPct !== null && r.maxSpreadPct > 3) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, 60);
+  }, [scanRows, scanFilter, maxSpread3Pct]);
 
   // Parámetros editables de mercado
   const [priceArsStr, setPriceArsStr] = useState("");
@@ -347,6 +433,300 @@ export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
 
   return (
     <div className="space-y-5">
+      {/* BARRA DE PESTAÑAS DE ARBITRAJE */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e2dfd6] bg-white p-2.5 dark:border-[#1f2735] dark:bg-[#11161f]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              {
+                id: "CALCULADORA",
+                label: "Calculadora Individual",
+                icon: ArrowLeftRight,
+              },
+              {
+                id: "SCANNER",
+                label: "Escáner Multi-Ticker",
+                icon: BarChart3,
+              },
+              {
+                id: "BONOS_MEP",
+                label: "Monitor Bonos MEP",
+                icon: Coins,
+              },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition",
+                  activeTab === tab.id
+                    ? "bg-[#111318] text-white dark:bg-indigo-500"
+                    : "text-[#5e6573] hover:bg-[#f5f4f0] dark:text-[#9ca3af] dark:hover:bg-[#171d29]"
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {(activeTab === "SCANNER" || activeTab === "BONOS_MEP") && (
+          <button
+            type="button"
+            disabled={scanLoading}
+            onClick={() => void runMarketScan(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-3 py-1.5 text-xs font-semibold text-[#111318] hover:bg-[#eceae3] disabled:opacity-60 dark:border-[#2a3446] dark:bg-[#171d29] dark:text-[#f3f4f6]"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", scanLoading && "animate-spin")} />
+            Escanear mercado
+          </button>
+        )}
+      </div>
+
+      {activeTab === "SCANNER" && (
+        <Card>
+          <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                Escáner Multi-Ticker ARS vs. Especie D ({filteredScanRows.length})
+              </h3>
+              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                Ranking por ahorro neto estimado (base USD 1.000). Hacé clic en una fila para abrirla en la Calculadora.
+                {scanAt ? ` · Act. ${new Date(scanAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}` : ""}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {(
+                [
+                  { id: "ALL", label: "Todos" },
+                  { id: "PORTFOLIO", label: "En Cartera" },
+                  { id: "CEDEAR", label: "CEDEARs" },
+                  { id: "BONO", label: "Bonos" },
+                  { id: "ON", label: "ONs" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setScanFilter(f.id)}
+                  className={cn(
+                    "rounded-lg border px-2.5 py-1 font-semibold",
+                    scanFilter === f.id
+                      ? "border-[#111318] bg-[#111318] text-white dark:border-indigo-500 dark:bg-indigo-500"
+                      : "border-[#e2dfd6] bg-white text-[#5e6573] dark:border-[#242e40] dark:bg-[#171d29] dark:text-[#9ca3af]"
+                  )}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setMaxSpread3Pct((v) => !v)}
+                className={cn(
+                  "rounded-lg border px-2.5 py-1 font-semibold",
+                  maxSpread3Pct
+                    ? "border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    : "border-[#e2dfd6] bg-white text-[#5e6573] dark:border-[#242e40] dark:bg-[#171d29] dark:text-[#9ca3af]"
+                )}
+              >
+                Spread ≤ 3%
+              </button>
+            </div>
+          </CardHeader>
+          <CardContent className="overflow-x-auto p-0">
+            {scanLoading && scanRows.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 py-12 text-xs text-[#747b88]">
+                <Loader2 className="h-4 w-4 animate-spin" /> Escaneando paneles ARS / D en vivo...
+              </div>
+            ) : (
+              <table className="w-full min-w-[780px] text-left text-xs">
+                <thead className="bg-[#faf9f6] text-[11px] font-semibold text-[#5e6573] dark:bg-[#171d29] dark:text-[#9ca3af]">
+                  <tr>
+                    <th className="px-4 py-2.5">Instrumento</th>
+                    <th className="px-3 py-2.5 text-right">Precio ARS</th>
+                    <th className="px-3 py-2.5 text-right">Precio D (USD)</th>
+                    <th className="px-3 py-2.5 text-right">TC Implícito</th>
+                    <th className="px-3 py-2.5 text-center">Conviene Compra</th>
+                    <th className="px-3 py-2.5 text-center">Conviene Venta</th>
+                    <th className="px-4 py-2.5 text-right">Spread Máx.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e2dfd6] dark:divide-[#1f2735]">
+                  {filteredScanRows.map((r) => (
+                    <tr
+                      key={r.ticker}
+                      onClick={() => {
+                        const match = findOptionByTicker(instrumentOptions, r.ticker);
+                        if (match) setSelectedKey(match.key);
+                        setPriceArsStr(String(r.priceArs));
+                        setPriceUsdStr(String(r.priceUsd));
+                        setActiveTab("CALCULADORA");
+                      }}
+                      className="cursor-pointer transition hover:bg-[#faf9f6] dark:hover:bg-[#171d29]/60"
+                    >
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-[#111318] dark:text-[#f3f4f6]">
+                            {r.ticker} / {r.tickerUsd}
+                          </span>
+                          <Badge variant="indigo" className="text-[10px]">
+                            {r.assetClass}
+                          </Badge>
+                          {r.inPortfolio && (
+                            <Badge variant="success" className="text-[10px]">
+                              En cartera
+                            </Badge>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num">
+                        {formatMoney(r.priceArs, "ARS")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num">
+                        {formatMoney(r.priceUsd, "USD")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num font-semibold">
+                        ${r.impliedFx.toLocaleString("es-AR")}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <Badge
+                          variant={r.buySavingsPct >= 0.8 ? "success" : "info"}
+                          className="font-mono-num text-[10px]"
+                        >
+                          {r.buyWinner} (+{r.buySavingsPct.toFixed(2)}%)
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <Badge
+                          variant={r.sellSavingsPct >= 0.8 ? "success" : "info"}
+                          className="font-mono-num text-[10px]"
+                        >
+                          {r.sellWinner} (+{r.sellSavingsPct.toFixed(2)}%)
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono-num text-[#747b88]">
+                        {r.maxSpreadPct !== null ? `${r.maxSpreadPct.toFixed(2)}%` : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {activeTab === "BONOS_MEP" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(() => {
+              const bestBuy = mepBondRows.find((b) => b.isBestForBuyingMep);
+              const bestSell = mepBondRows.find((b) => b.isBestForSellingMep);
+              return (
+                <>
+                  <Card>
+                    <CardContent className="p-4">
+                      <span className="text-[11px] font-medium text-[#747b88]">
+                        Más barato para COMPRAR MEP (neto comisiones)
+                      </span>
+                      <p className="mt-1 text-xl font-extrabold text-emerald-700 dark:text-emerald-400">
+                        {bestBuy
+                          ? `${bestBuy.ticker} · $${bestBuy.effectiveBuyMepFx.toLocaleString("es-AR")}`
+                          : "Cargando..."}
+                      </p>
+                      <p className="text-[11px] text-[#747b88]">
+                        Usando Ask ARS / Bid Especie D en tiempo real.
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="p-4">
+                      <span className="text-[11px] font-medium text-[#747b88]">
+                        Mejor pagado para VENDER MEP (neto comisiones)
+                      </span>
+                      <p className="mt-1 text-xl font-extrabold text-indigo-600 dark:text-indigo-400">
+                        {bestSell
+                          ? `${bestSell.ticker} · $${bestSell.effectiveSellMepFx.toLocaleString("es-AR")}`
+                          : "Cargando..."}
+                      </p>
+                      <p className="text-[11px] text-[#747b88]">
+                        Usando Bid ARS / Ask Especie D en tiempo real.
+                      </p>
+                    </CardContent>
+                  </Card>
+                </>
+              );
+            })()}
+          </div>
+
+          <Card>
+            <CardContent className="overflow-x-auto p-0">
+              <table className="w-full min-w-[720px] text-left text-xs">
+                <thead className="bg-[#faf9f6] text-[11px] font-semibold text-[#5e6573] dark:bg-[#171d29] dark:text-[#9ca3af]">
+                  <tr>
+                    <th className="px-4 py-2.5">Bono</th>
+                    <th className="px-3 py-2.5 text-right">Último ARS / D</th>
+                    <th className="px-3 py-2.5 text-right">MEP Implícito (Mid)</th>
+                    <th className="px-3 py-2.5 text-right">MEP Compra (Neto)</th>
+                    <th className="px-3 py-2.5 text-right">MEP Venta (Neto)</th>
+                    <th className="px-4 py-2.5 text-right">Spread D</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e2dfd6] dark:divide-[#1f2735]">
+                  {mepBondRows.map((b) => (
+                    <tr key={b.ticker}>
+                      <td className="px-4 py-2.5">
+                        <span className="font-bold">{b.ticker}</span>
+                        <span className="block text-[10px] text-[#747b88]">
+                          {b.nombre}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num">
+                        ${b.priceArs.toLocaleString("es-AR")} / U$S {b.priceUsd.toFixed(2)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num">
+                        ${b.midMepFx.toLocaleString("es-AR")}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num font-bold">
+                        <span className={b.isBestForBuyingMep ? "text-emerald-700 dark:text-emerald-400" : ""}>
+                          ${b.effectiveBuyMepFx.toLocaleString("es-AR")}
+                        </span>
+                        {b.isBestForBuyingMep && (
+                          <Badge variant="success" className="ml-1.5 text-[10px]">
+                            Mejor
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono-num font-bold">
+                        <span className={b.isBestForSellingMep ? "text-indigo-600 dark:text-indigo-400" : ""}>
+                          ${b.effectiveSellMepFx.toLocaleString("es-AR")}
+                        </span>
+                        {b.isBestForSellingMep && (
+                          <Badge variant="indigo" className="ml-1.5 text-[10px]">
+                            Mejor
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono-num text-[#747b88]">
+                        {b.spreadUsdPct !== null ? `${b.spreadUsdPct.toFixed(2)}%` : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {activeTab === "CALCULADORA" && (
+      <div className="space-y-5">
       {/* SELECTOR DE INSTRUMENTO Y OPERACIÓN */}
       <Card>
         <CardContent className="space-y-4 p-4 sm:p-5">
@@ -1007,6 +1387,8 @@ export function ArbitrageView({ initialTicker }: { initialTicker?: string }) {
           </div>
         </CardContent>
       </Card>
+      </div>
+      )}
     </div>
   );
 }

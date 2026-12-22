@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ArrowDownRight,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
+  FileSpreadsheet,
   Pencil,
+  PieChart,
   Plus,
   Search,
   Sparkles,
@@ -23,11 +26,13 @@ import {
   ASSET_CLASS_META,
   ASSET_CLASS_ORDER,
 } from "@/lib/investments/catalog";
+import { calculateFullPerformanceMetrics } from "@/lib/investments/performance-metrics";
 import { getTransactionAmounts } from "@/lib/investments/portfolio-engine";
 import { cn, formatDateDisplay, formatMoney } from "@/lib/utils";
 import type {
   InvestmentAssetClass,
   InvestmentTransaction,
+  PortfolioGrowthPoint,
 } from "@/types/investments";
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -55,9 +60,11 @@ export function PortfolioView() {
     assets,
     transactions,
     settings,
+    latestRatesMap,
     displayCurrency,
     portfolioSummary,
     openOperationModal,
+    openBrokerImportModal,
     setSelectedAssetId,
     deleteTransaction,
   } = useInvestments();
@@ -72,6 +79,27 @@ export function PortfolioView() {
   const [showClosed, setShowClosed] = useState(false);
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<string | null>(
     null
+  );
+  const [growthPoints, setGrowthPoints] = useState<PortfolioGrowthPoint[]>([]);
+
+  const performance = useMemo(
+    () =>
+      calculateFullPerformanceMetrics({
+        assets,
+        transactions,
+        summary: portfolioSummary,
+        growthPoints,
+        ratesMap: latestRatesMap,
+        referenceDollar: settings.dolar_referencia,
+      }),
+    [
+      assets,
+      transactions,
+      portfolioSummary,
+      growthPoints,
+      latestRatesMap,
+      settings.dolar_referencia,
+    ]
   );
 
   const isUsd = displayCurrency === "USD";
@@ -384,6 +412,77 @@ export function PortfolioView() {
                 {formatMoney(totalRealizedAndDiv, displayCurrency)}
               </span>
             </div>
+
+            {/* RENDIMIENTO PROFESIONAL: XIRR, TWR Y ATRIBUCIÓN ARS */}
+            <div className="space-y-2 pt-3">
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1.5 dark:border-[#242e40] dark:bg-[#11161f]">
+                  <span className="block text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                    TIR Anual (XIRR {displayCurrency})
+                    {performance.xirr.isShortPeriod ? " · <30d" : ""}
+                  </span>
+                  <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    {(() => {
+                      const v = isUsd
+                        ? performance.xirr.xirrUsdPct
+                        : performance.xirr.xirrArsPct;
+                      if (v === null) return "—";
+                      return `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+                    })()}
+                  </span>
+                </div>
+
+                <div className="rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1.5 dark:border-[#242e40] dark:bg-[#11161f]">
+                  <span className="block text-[10px] text-[#747b88] dark:text-[#9ca3af]">
+                    TWR · vs SPY
+                  </span>
+                  <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    {performance.twr.portfolioTwrPct !== null
+                      ? `${performance.twr.portfolioTwrPct >= 0 ? "+" : ""}${performance.twr.portfolioTwrPct.toFixed(1)}%`
+                      : "—"}
+                    {performance.twr.benchmarkTwrPct.SPY !== null &&
+                    performance.twr.benchmarkTwrPct.SPY !== undefined
+                      ? ` (${performance.twr.benchmarkTwrPct.SPY >= 0 ? "+" : ""}${performance.twr.benchmarkTwrPct.SPY.toFixed(1)}%)`
+                      : ""}
+                  </span>
+                </div>
+              </div>
+
+              {performance.attribution.investedUsd > 0 && (
+                <div className="rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1.5 text-[10px] dark:border-[#242e40] dark:bg-[#11161f]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                      Atribución ARS ({performance.attribution.totalArsReturnPct >= 0 ? "+" : ""}
+                      {performance.attribution.totalArsReturnPct.toFixed(1)}%)
+                    </span>
+                    <span className="font-mono-num text-[#747b88]">
+                      Activo USD {performance.attribution.activeUsdEffectPct >= 0 ? "+" : ""}
+                      {performance.attribution.activeUsdEffectPct.toFixed(1)}% · FX{" "}
+                      {performance.attribution.fxEffectPct >= 0 ? "+" : ""}
+                      {performance.attribution.fxEffectPct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={openBrokerImportModal}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:text-[#111318] dark:border-[#242e40] dark:bg-[#11161f] dark:text-[#d1d5db]"
+                >
+                  <FileSpreadsheet className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                  Importar Broker
+                </button>
+                <Link
+                  href="/inversiones/rebalanceo"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#e2dfd6] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#49505b] hover:text-[#111318] dark:border-[#242e40] dark:bg-[#11161f] dark:text-[#d1d5db]"
+                >
+                  <PieChart className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  Smart DCA ARS/USD
+                </Link>
+              </div>
+            </div>
           </div>
         </div>
       </Card>
@@ -394,6 +493,7 @@ export function PortfolioView() {
         onToggleClassFilter={(cls) =>
           setClassFilter((prev) => (prev === cls ? "ALL" : cls))
         }
+        onSeriesLoaded={setGrowthPoints}
       />
 
       {/* CONTROLES DE FILTRO Y MODO */}

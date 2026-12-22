@@ -482,6 +482,30 @@ export function FeaturedDetailModal({
 
             <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
               <div className="rounded-xl bg-[#faf9f6] px-3 py-2 dark:bg-[#171d29]">
+                <span className="text-[#747b88] dark:text-[#9ca3af]">MoS hoy s/ Base: </span>
+                <strong
+                  className={cn(
+                    "font-mono-num",
+                    getMoSColorClass(evaluation.liveMoSRggPct)
+                  )}
+                >
+                  {formatSignedPct(evaluation.liveMoSRggPct, 1)}
+                </strong>
+              </div>
+              <div className="rounded-xl bg-[#faf9f6] px-3 py-2 dark:bg-[#171d29]">
+                <span className="text-[#747b88] dark:text-[#9ca3af]">Upside hoy s/ Base: </span>
+                <strong
+                  className={cn(
+                    "font-mono-num",
+                    evaluation.liveUpsideRggPct >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  )}
+                >
+                  {formatSignedPct(evaluation.liveUpsideRggPct, 1)}
+                </strong>
+              </div>
+              <div className="rounded-xl bg-[#faf9f6] px-3 py-2 dark:bg-[#171d29]">
                 <span className="text-[#747b88] dark:text-[#9ca3af]">Morningstar FVE: </span>
                 <strong className="font-mono-num text-[#111318] dark:text-[#f3f4f6]">
                   {formatFeaturedUsd(item.fairValueMorningstarUsd)}

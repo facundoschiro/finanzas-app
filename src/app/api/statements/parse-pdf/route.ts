@@ -1,4 +1,4 @@
-import { handleStatementParseRequest } from "@/app/api/statements/parse/route";
+import { handleStatementParseRequest } from "@/lib/finance/statement-parse-handler";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

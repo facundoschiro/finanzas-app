@@ -30,7 +30,10 @@ import {
 } from "@/components/ui/primitives";
 import { useInvestments } from "@/context/investments-context";
 import { computePersonalFinanceBridgeMetrics } from "@/lib/investments/finance-bridge";
-import { calculateRetirementProjection } from "@/lib/investments/retirement-engine";
+import {
+  calculateRetirementProjection,
+  simulateRetirementMonteCarlo,
+} from "@/lib/investments/retirement-engine";
 import { cn, formatMoney } from "@/lib/utils";
 import type { FinanceStateSnapshot } from "@/lib/demo-data";
 import type {
@@ -109,6 +112,15 @@ export function RetirementView() {
   const [capitalizacion, setCapitalizacion] = useState<RetirementCompounding>(
     initialScenario?.capitalizacion ?? "MENSUAL"
   );
+  const [ingresoPasivoExtra, setIngresoPasivoExtra] = useState<number>(
+    initialScenario?.ingreso_pasivo_extra_usd ?? 0
+  );
+  const [volatilidadAnual, setVolatilidadAnual] = useState<number>(
+    initialScenario?.volatilidad_anual_pct ?? 15
+  );
+  const [chartView, setChartView] = useState<"DETERMINISTICO" | "MONTE_CARLO">(
+    "DETERMINISTICO"
+  );
 
   // Puente solo lectura con Finanzas (Espacio Personal)
   const [windowMonths, setWindowMonths] = useState<RetirementWindowMonths>(
@@ -166,6 +178,8 @@ export function RetirementView() {
         gastoMensualObjetivoUsd: gastoMensual,
         swrPct,
         capitalizacion,
+        volatilidadAnualPct: volatilidadAnual,
+        ingresoPasivoExtraUsd: ingresoPasivoExtra,
       }),
     [
       capitalInicial,
@@ -175,6 +189,34 @@ export function RetirementView() {
       gastoMensual,
       swrPct,
       capitalizacion,
+      volatilidadAnual,
+      ingresoPasivoExtra,
+    ]
+  );
+
+  const monteCarlo = useMemo(
+    () =>
+      simulateRetirementMonteCarlo({
+        capitalInicialUsd: capitalInicial,
+        aporteMensualUsd: aporteMensual,
+        tasaRealAnualPct: tasaReal,
+        anios,
+        gastoMensualObjetivoUsd: gastoMensual,
+        swrPct,
+        capitalizacion,
+        volatilidadAnualPct: volatilidadAnual,
+        ingresoPasivoExtraUsd: ingresoPasivoExtra,
+      }),
+    [
+      capitalInicial,
+      aporteMensual,
+      tasaReal,
+      anios,
+      gastoMensual,
+      swrPct,
+      capitalizacion,
+      volatilidadAnual,
+      ingresoPasivoExtra,
     ]
   );
 
@@ -188,6 +230,8 @@ export function RetirementView() {
     setGastoMensual(sc.gasto_mensual_objetivo_usd);
     setSwrPct(sc.swr_pct);
     setCapitalizacion(sc.capitalizacion ?? "MENSUAL");
+    setVolatilidadAnual(sc.volatilidad_anual_pct ?? 15);
+    setIngresoPasivoExtra(sc.ingreso_pasivo_extra_usd ?? 0);
     setUsedFinanceBridge(sc.usar_datos_finanzas);
     setWindowMonths(sc.ventana_finanzas_meses);
   };
@@ -208,6 +252,8 @@ export function RetirementView() {
         capitalizacion,
         usar_datos_finanzas: usedFinanceBridge,
         ventana_finanzas_meses: windowMonths,
+        volatilidad_anual_pct: volatilidadAnual,
+        ingreso_pasivo_extra_usd: ingresoPasivoExtra,
       });
       if (saved) {
         setActiveScenarioId(saved.id);
@@ -441,6 +487,45 @@ export function RetirementView() {
                   />
                 </div>
               </div>
+
+              {/* Ingreso pasivo extra + Volatilidad Monte Carlo */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                    Ingreso pasivo extra (U$S/mes)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={ingresoPasivoExtra}
+                    onChange={(e) =>
+                      setIngresoPasivoExtra(
+                        Math.max(0, Number(e.target.value) || 0)
+                      )
+                    }
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#49505b] dark:text-[#d1d5db]">
+                    Volatilidad anual σ (%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="60"
+                    step="1"
+                    value={volatilidadAnual}
+                    onChange={(e) =>
+                      setVolatilidadAnual(
+                        Math.max(0, Math.min(80, Number(e.target.value) || 0))
+                      )
+                    }
+                    className={inputClass}
+                  />
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -649,90 +734,225 @@ export function RetirementView() {
             </div>
           </Card>
 
-          {/* GRÁFICO DE ÁREA APILADA */}
+          {/* GRÁFICO DE ÁREA APILADA + MONTE CARLO */}
           <Card>
-            <CardHeader>
-              <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
-                Capital aportado vs. Interés compuesto
-              </h3>
-              <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
-                Evolución en dólares reales a poder adquisitivo de hoy.
-              </p>
+            <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-[#111318] dark:text-[#f3f4f6]">
+                  {chartView === "DETERMINISTICO"
+                    ? "Capital aportado vs. Interés compuesto"
+                    : `Simulación Monte Carlo (${monteCarlo.simulations} rutas · σ ${monteCarlo.volatilidadAnualPct}%)`}
+                </h3>
+                <p className="text-xs text-[#747b88] dark:text-[#9ca3af]">
+                  {chartView === "DETERMINISTICO"
+                    ? "Evolución en dólares reales a poder adquisitivo de hoy."
+                    : `Tasa de éxito retiro (30 años): ${monteCarlo.drawdownSurvivalPct}% · Prob. meta al retiro: ${monteCarlo.successGoalAtRetirementPct}%`}
+                </p>
+              </div>
+              <div className="flex shrink-0 rounded-lg border border-[#e2dfd6] bg-[#faf9f6] p-0.5 text-[11px] font-semibold dark:border-[#2a3446] dark:bg-[#171d29]">
+                {(
+                  [
+                    { id: "DETERMINISTICO", label: "Base" },
+                    { id: "MONTE_CARLO", label: "Monte Carlo" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setChartView(t.id)}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 transition",
+                      chartView === t.id
+                        ? "bg-[#111318] text-white dark:bg-indigo-500"
+                        : "text-[#5e6573] dark:text-[#9ca3af]"
+                    )}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-3 py-2 dark:border-[#242e40] dark:bg-[#171d29]">
+                  <span className="block text-[#747b88]">Pesimista (P10)</span>
+                  <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    {formatMoney(monteCarlo.p10FinalUsd, "USD", true)}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 dark:border-indigo-900/50 dark:bg-indigo-950/40">
+                  <span className="block text-indigo-700 dark:text-indigo-300">
+                    Mediana (P50) · Éxito {monteCarlo.drawdownSurvivalPct}%
+                  </span>
+                  <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    {formatMoney(monteCarlo.medianFinalUsd, "USD", true)}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900/50 dark:bg-emerald-950/40">
+                  <span className="block text-emerald-700 dark:text-emerald-300">
+                    Optimista (P90)
+                  </span>
+                  <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    {formatMoney(monteCarlo.p90FinalUsd, "USD", true)}
+                  </span>
+                </div>
+              </div>
+
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                  <AreaChart
-                    data={projection.points}
-                    margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="var(--border-subtle)"
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="year"
-                      tickFormatter={(v) => `A${v}`}
-                      tick={{ fontSize: 11, fill: "#747b88" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tickFormatter={(v) => formatMoney(Number(v), "USD", true)}
-                      tick={{ fontSize: 11, fill: "#747b88" }}
-                      axisLine={false}
-                      tickLine={false}
-                      width={74}
-                    />
-                    <Tooltip
-                      labelFormatter={(yr) => `Año ${yr}`}
-                      formatter={(val, name) => [
-                        formatMoney(Number(val) || 0, "USD"),
-                        name === "capitalAportadoUsd"
-                          ? "Capital aportado"
-                          : "Interés compuesto",
-                      ]}
-                      contentStyle={{
-                        borderRadius: "12px",
-                        border: "1px solid var(--border-subtle)",
-                        backgroundColor: "var(--bg-surface)",
-                        color: "var(--text-primary)",
-                        fontSize: "12px",
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="capitalAportadoUsd"
-                      stackId="1"
-                      stroke="#4f46e5"
-                      fill="#4f46e5"
-                      fillOpacity={0.22}
-                      strokeWidth={2}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="interesCompuestoUsd"
-                      stackId="1"
-                      stroke="#10b981"
-                      fill="#10b981"
-                      fillOpacity={0.35}
-                      strokeWidth={2}
-                    />
-                    {projection.capitalObjetivoUsd > 0 && (
-                      <ReferenceLine
-                        y={projection.capitalObjetivoUsd}
-                        stroke="#f59e0b"
-                        strokeDasharray="4 4"
-                        label={{
-                          value: "Objetivo FIRE",
-                          position: "insideTopRight",
-                          fill: "#d97706",
-                          fontSize: 11,
+                  {chartView === "DETERMINISTICO" ? (
+                    <AreaChart
+                      data={projection.points}
+                      margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="var(--border-subtle)"
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="year"
+                        tickFormatter={(v) => `A${v}`}
+                        tick={{ fontSize: 11, fill: "#747b88" }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tickFormatter={(v) => formatMoney(Number(v), "USD", true)}
+                        tick={{ fontSize: 11, fill: "#747b88" }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={74}
+                      />
+                      <Tooltip
+                        labelFormatter={(yr) => `Año ${yr}`}
+                        formatter={(val, name) => [
+                          formatMoney(Number(val) || 0, "USD"),
+                          name === "capitalAportadoUsd"
+                            ? "Capital aportado"
+                            : "Interés compuesto",
+                        ]}
+                        contentStyle={{
+                          borderRadius: "12px",
+                          border: "1px solid var(--border-subtle)",
+                          backgroundColor: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                          fontSize: "12px",
                         }}
                       />
-                    )}
-                  </AreaChart>
+                      <Area
+                        type="monotone"
+                        dataKey="capitalAportadoUsd"
+                        stackId="1"
+                        stroke="#4f46e5"
+                        fill="#4f46e5"
+                        fillOpacity={0.22}
+                        strokeWidth={2}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="interesCompuestoUsd"
+                        stackId="1"
+                        stroke="#10b981"
+                        fill="#10b981"
+                        fillOpacity={0.35}
+                        strokeWidth={2}
+                      />
+                      {projection.capitalObjetivoUsd > 0 && (
+                        <ReferenceLine
+                          y={projection.capitalObjetivoUsd}
+                          stroke="#f59e0b"
+                          strokeDasharray="4 4"
+                          label={{
+                            value: "Objetivo FIRE",
+                            position: "insideTopRight",
+                            fill: "#d97706",
+                            fontSize: 11,
+                          }}
+                        />
+                      )}
+                    </AreaChart>
+                  ) : (
+                    <AreaChart
+                      data={monteCarlo.points}
+                      margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+                    >
+                      <CartesianGrid
+                        strokeDasharray="3 3"
+                        stroke="var(--border-subtle)"
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="year"
+                        tickFormatter={(v) => `A${v}`}
+                        tick={{ fontSize: 11, fill: "#747b88" }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tickFormatter={(v) => formatMoney(Number(v), "USD", true)}
+                        tick={{ fontSize: 11, fill: "#747b88" }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={74}
+                      />
+                      <Tooltip
+                        labelFormatter={(yr) => `Año ${yr}`}
+                        formatter={(val, name) => [
+                          formatMoney(Number(val) || 0, "USD"),
+                          name === "p90Usd"
+                            ? "P90 Optimista"
+                            : name === "p50Usd"
+                              ? "P50 Mediana"
+                              : "P10 Pesimista",
+                        ]}
+                        contentStyle={{
+                          borderRadius: "12px",
+                          border: "1px solid var(--border-subtle)",
+                          backgroundColor: "var(--bg-surface)",
+                          color: "var(--text-primary)",
+                          fontSize: "12px",
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="p90Usd"
+                        stroke="#10b981"
+                        fill="#10b981"
+                        fillOpacity={0.14}
+                        strokeWidth={1.5}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="p50Usd"
+                        stroke="#4f46e5"
+                        fill="#4f46e5"
+                        fillOpacity={0.22}
+                        strokeWidth={2.5}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="p10Usd"
+                        stroke="#f59e0b"
+                        fill="#f59e0b"
+                        fillOpacity={0.12}
+                        strokeWidth={1.5}
+                      />
+                      {monteCarlo.capitalObjetivoUsd > 0 && (
+                        <ReferenceLine
+                          y={monteCarlo.capitalObjetivoUsd}
+                          stroke="#f59e0b"
+                          strokeDasharray="4 4"
+                          label={{
+                            value: "Objetivo FIRE",
+                            position: "insideTopRight",
+                            fill: "#d97706",
+                            fontSize: 11,
+                          }}
+                        />
+                      )}
+                    </AreaChart>
+                  )}
                 </ResponsiveContainer>
               </div>
             </CardContent>

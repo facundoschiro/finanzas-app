@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { computeYahooDailyChangePct } from "@/lib/investments/yahoo-chart-utils";
 import type {
   CompanyFundamentalsSnapshot,
   CompanyHistoricalYear,
@@ -202,15 +203,14 @@ async function fetchYahooChart1Y(symbol: string): Promise<YahooChartInfo | null>
     if (!item) return null;
     const meta = item.meta ?? {};
     const price = toNum(meta.regularMarketPrice);
-    const prev = toNum(meta.chartPreviousClose) ?? toNum(meta.previousClose);
     const closes = (item.indicators?.quote?.[0]?.close ?? []).filter(
       (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
     );
-    const lastClose = closes.length >= 2 ? closes[closes.length - 2] : prev;
-    const dayChangePct =
-      price && lastClose && lastClose > 0
-        ? round(((price - lastClose) / lastClose) * 100, 2)
-        : null;
+    const dayChangePct = computeYahooDailyChangePct({
+      price,
+      previousClose: toNum(meta.previousClose),
+      isOneDayRange: false,
+    });
 
     return {
       price,
@@ -1141,7 +1141,7 @@ export async function fetchLiveTickerPrices(params: {
       batch.map(async (ticker) => {
         const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
           ticker
-        )}?interval=1d&range=5d`;
+        )}?interval=1d&range=1d`;
         const res = await fetchWithTimeout(
           url,
           { headers: { "User-Agent": BROWSER_UA, Accept: "application/json" } },
@@ -1162,10 +1162,12 @@ export async function fetchLiveTickerPrices(params: {
         const meta = json.chart?.result?.[0]?.meta;
         const price = toNum(meta?.regularMarketPrice);
         if (!price || price <= 0) return null;
-        const prev =
-          toNum(meta?.previousClose) ?? toNum(meta?.chartPreviousClose);
-        const changePct =
-          prev && prev > 0 ? round(((price - prev) / prev) * 100, 2) : null;
+        const changePct = computeYahooDailyChangePct({
+          price,
+          previousClose: toNum(meta?.previousClose),
+          chartPreviousClose: toNum(meta?.chartPreviousClose),
+          isOneDayRange: true,
+        });
         const entry: LiveTickerPrice = {
           price: round(price, 2),
           changePct,

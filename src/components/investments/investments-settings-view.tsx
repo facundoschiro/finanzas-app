@@ -1,7 +1,16 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Loader2, RotateCcw, Sliders, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Bell,
+  Check,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Sliders,
+  Trash2,
+} from "lucide-react";
 import {
   Badge,
   Card,
@@ -14,6 +23,10 @@ import {
   calculateEstimatedBrokerFee,
   DEFAULT_INVESTMENT_SETTINGS,
 } from "@/lib/investments/catalog";
+import {
+  detectPortfolioRatioMismatches,
+  formatCedearRatioLabel,
+} from "@/lib/investments/cedear-ratios-parser";
 import { cn } from "@/lib/utils";
 import type { Currency } from "@/types/finance";
 import type { InvestmentReferenceDollar } from "@/types/investments";
@@ -22,10 +35,16 @@ export function InvestmentsSettingsView() {
   const {
     settings,
     assets,
+    cedearRatiosSnapshot,
+    cedearRatiosMap,
+    cedearRatiosSyncing,
+    syncCedearRatios,
+    upsertAsset,
     saveSettings,
     updateManualPrice,
     deleteAsset,
     setSelectedAssetId,
+    showToast,
   } = useInvestments();
 
   const [dolarRef, setDolarRef] = useState<InvestmentReferenceDollar>(
@@ -41,7 +60,15 @@ export function InvestmentsSettingsView() {
     String(settings.derechos_mercado_pct)
   );
   const [ivaPct, setIvaPct] = useState(String(settings.iva_comisiones_pct));
+  const [telegramAlertsEnabled, setTelegramAlertsEnabled] = useState<boolean>(
+    settings.telegram_alerts_enabled ?? true
+  );
+  const [checkingAlerts, setCheckingAlerts] = useState(false);
+  const [alertCheckMsg, setAlertCheckMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [applyingRatioAssetId, setApplyingRatioAssetId] = useState<string | null>(
+    null
+  );
   const [confirmDeleteAssetId, setConfirmDeleteAssetId] = useState<
     string | null
   >(null);
@@ -52,7 +79,54 @@ export function InvestmentsSettingsView() {
     setComisionPct(String(settings.comision_broker_pct));
     setDerechosPct(String(settings.derechos_mercado_pct));
     setIvaPct(String(settings.iva_comisiones_pct));
+    setTelegramAlertsEnabled(settings.telegram_alerts_enabled ?? true);
   }, [settings]);
+
+  const handleCheckAlertsNow = async () => {
+    setCheckingAlerts(true);
+    setAlertCheckMsg(null);
+    try {
+      const res = await fetch("/api/investments/check-alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forceResend: false }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        report?: {
+          evaluatedCount: number;
+          actionableCount: number;
+          newTransitionsCount: number;
+          sentToTelegram: boolean;
+        };
+      };
+      if (!res.ok || !json.ok) {
+        const msg = json.error ?? "No se pudo ejecutar el chequeo.";
+        setAlertCheckMsg(msg);
+        showToast(msg, "error");
+        return;
+      }
+      if (json.message) {
+        setAlertCheckMsg(json.message);
+        showToast(json.message);
+        return;
+      }
+      const r = json.report;
+      if (r) {
+        const msg = r.sentToTelegram
+          ? `Telegram enviado: ${r.newTransitionsCount} novedades detectadas sobre ${r.evaluatedCount} activos.`
+          : `Revisados ${r.evaluatedCount} activos (${r.actionableCount} en zona, ${r.newTransitionsCount} transiciones nuevas).`;
+        setAlertCheckMsg(msg);
+        showToast(msg);
+      }
+    } catch {
+      showToast("Error de red al chequear alertas.", "error");
+    } finally {
+      setCheckingAlerts(false);
+    }
+  };
 
   const effectiveFeePreview = useMemo(() => {
     const c = Number(comisionPct.replace(",", ".")) || 0;
@@ -64,6 +138,53 @@ export function InvestmentsSettingsView() {
       iva_comisiones_pct: i,
     });
   }, [comisionPct, derechosPct, ivaPct]);
+
+  const ratioMismatches = useMemo(
+    () =>
+      detectPortfolioRatioMismatches(
+        assets,
+        cedearRatiosMap,
+        cedearRatiosSnapshot?.rawLabels
+      ),
+    [assets, cedearRatiosMap, cedearRatiosSnapshot?.rawLabels]
+  );
+
+  const handleApplyOfficialRatio = async (
+    assetId: string,
+    officialRatio: number,
+    officialLabel: string
+  ) => {
+    const target = assets.find((a) => a.id === assetId);
+    if (!target) return;
+    setApplyingRatioAssetId(assetId);
+    try {
+      const saved = await upsertAsset({
+        id: target.id,
+        ticker: target.ticker,
+        ticker_usd: target.ticker_usd,
+        ticker_usa: target.ticker_usa,
+        fci_slug: target.fci_slug,
+        nombre: target.nombre,
+        asset_class: target.asset_class,
+        valuation_profile: target.valuation_profile,
+        moneda_cotizacion: target.moneda_cotizacion,
+        ratio_cedear: officialRatio,
+        quote_unit_divisor: target.quote_unit_divisor,
+        sector: target.sector,
+        en_watchlist: target.en_watchlist,
+        precio_manual_ars: target.precio_manual_ars,
+        precio_manual_usd: target.precio_manual_usd,
+        fixed_income_meta: target.fixed_income_meta ?? null,
+      });
+      if (saved) {
+        showToast(
+          `Ratio oficial de ${target.ticker} actualizado a ${officialLabel}.`
+        );
+      }
+    } finally {
+      setApplyingRatioAssetId(null);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,6 +203,7 @@ export function InvestmentsSettingsView() {
           Number(derechosPct.replace(",", ".")) || 0
         ),
         iva_comisiones_pct: Math.max(0, Number(ivaPct.replace(",", ".")) || 0),
+        telegram_alerts_enabled: telegramAlertsEnabled,
       });
     } finally {
       setSaving(false);
@@ -119,14 +241,14 @@ export function InvestmentsSettingsView() {
                 {(
                   [
                     {
-                      id: "CCL" as const,
-                      title: "Dólar CCL",
-                      desc: "Sigue el precio implícito de los CEDEARs.",
-                    },
-                    {
                       id: "MEP" as const,
                       title: "Dólar MEP",
-                      desc: "Mide tu poder adquisitivo en dólar local.",
+                      desc: "Por defecto en Argentina (especie D y dólar local).",
+                    },
+                    {
+                      id: "CCL" as const,
+                      title: "Dólar CCL",
+                      desc: "Sigue el dólar cable / especie C de los CEDEARs.",
                     },
                   ] as const
                 ).map((opt) => {
@@ -273,6 +395,180 @@ export function InvestmentsSettingsView() {
         </Card>
       </form>
 
+      {/* ALERTAS INTELIGENTES DE OPORTUNIDADES EN TELEGRAM */}
+      <Card>
+        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              <Bell className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              Alertas de Inversión en Telegram
+            </h3>
+            <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+              Se evalúan automáticamente cada día junto al cron diario (con deduplicación anti-spam).
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkingAlerts}
+            onClick={() => void handleCheckAlertsNow()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 disabled:opacity-60 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
+          >
+            {checkingAlerts ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Bell className="h-3.5 w-3.5" />
+            )}
+            Chequear alertas ahora
+          </button>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-4 py-3 text-xs dark:border-[#242e40] dark:bg-[#171d29]">
+            <div>
+              <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                Enviar alertas de zonas de compra y Fair Value por Telegram
+              </span>
+              <span className="block text-[11px] text-[#747b88] dark:text-[#9ca3af]">
+                Notifica ingresos a T1–T5 en tu watchlist de Destacados o cruces de Margen de Seguridad (recordá presionar &ldquo;Guardar preferencias&rdquo;).
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={telegramAlertsEnabled}
+              onChange={(e) => setTelegramAlertsEnabled(e.target.checked)}
+              className="h-4 w-4 accent-indigo-600"
+            />
+          </label>
+          {alertCheckMsg && (
+            <p className="rounded-xl border border-[#e2dfd6] bg-white px-3.5 py-2 text-xs text-[#49505b] dark:border-[#242e40] dark:bg-[#171d29] dark:text-[#d1d5db]">
+              {alertCheckMsg}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* RATIOS OFICIALES DE CEDEARS (BYMA + CAJA DE VALORES) */}
+      <Card>
+        <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#111318] dark:text-[#f3f4f6]">
+              <RefreshCw className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              Ratios oficiales de CEDEARs (BYMA / Caja de Valores)
+            </h3>
+            <p className="mt-0.5 text-xs text-[#747b88] dark:text-[#9ca3af]">
+              Se sincroniza automáticamente todos los lunes en el cron semanal (fuente oficial gratuita, sin API keys). También podés actualizarlo manualmente.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={cedearRatiosSyncing}
+            onClick={() => void syncCedearRatios(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 disabled:opacity-60 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
+          >
+            {cedearRatiosSyncing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            Actualizar ratios ahora
+          </button>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] px-4 py-3 dark:border-[#242e40] dark:bg-[#171d29]">
+            {cedearRatiosSnapshot ? (
+              <>
+                <div>
+                  <span className="font-semibold text-[#111318] dark:text-[#f3f4f6]">
+                    {cedearRatiosSnapshot.totalTickers} CEDEARs sincronizados
+                  </span>
+                  <span className="ml-2 text-[#747b88] dark:text-[#9ca3af]">
+                    (
+                    {cedearRatiosSnapshot.sources
+                      .map((s) => (s === "BYMA_PDF" ? "BYMA" : "Caja de Valores"))
+                      .join(" + ")}
+                    )
+                  </span>
+                </div>
+                <span className="font-mono-num text-[11px] text-[#5e6573] dark:text-[#9ca3af]">
+                  Última actualización:{" "}
+                  {new Date(cedearRatiosSnapshot.updatedAt).toLocaleString(
+                    "es-AR",
+                    {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    }
+                  )}
+                </span>
+              </>
+            ) : (
+              <span className="text-[#747b88] dark:text-[#9ca3af]">
+                Todavía no hay una sincronización guardada. Tocá &ldquo;Actualizar ratios ahora&rdquo; para descargar el listado oficial vigente.
+              </span>
+            )}
+          </div>
+
+          {ratioMismatches.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div>
+                  <p className="font-bold">
+                    Diferencias detectadas en tus activos ({ratioMismatches.length})
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-amber-900/90 dark:text-amber-200/90">
+                    Si ya tenías posición antes de un cambio de ratio (split), recordá cargar también el movimiento de Split en tus operaciones para ajustar tus nominales.
+                  </p>
+                </div>
+              </div>
+
+              <div className="divide-y divide-amber-200/70 rounded-lg border border-amber-200 bg-white/80 dark:divide-amber-900/50 dark:border-amber-900/60 dark:bg-[#11161f]/80">
+                {ratioMismatches.map((m) => {
+                  const isApplying = applyingRatioAssetId === m.assetId;
+                  return (
+                    <div
+                      key={m.assetId}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono-num font-bold text-[#111318] dark:text-[#f3f4f6]">
+                          {m.ticker}
+                        </span>
+                        <span className="ml-2 text-[11px] text-[#5e6573] dark:text-[#9ca3af]">
+                          Actual:{" "}
+                          <strong className="font-mono-num">
+                            {formatCedearRatioLabel(m.currentRatio)}
+                          </strong>{" "}
+                          → Oficial:{" "}
+                          <strong className="font-mono-num text-amber-800 dark:text-amber-300">
+                            {m.officialLabel}
+                          </strong>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isApplying}
+                        onClick={() =>
+                          void handleApplyOfficialRatio(
+                            m.assetId,
+                            m.officialRatio,
+                            m.officialLabel
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-amber-500 disabled:opacity-60"
+                      >
+                        {isApplying && (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        )}
+                        Aplicar {m.officialLabel}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* GESTIÓN DE ACTIVOS */}
       <Card>
         <CardHeader>
@@ -296,6 +592,17 @@ export function InvestmentsSettingsView() {
                 asset.precio_manual_ars || asset.precio_manual_usd
               );
               const isConfirming = confirmDeleteAssetId === asset.id;
+              const officialRatio =
+                asset.asset_class === "CEDEAR" || asset.asset_class === "ETF"
+                  ? cedearRatiosMap[asset.ticker.toUpperCase()]
+                  : undefined;
+              const hasRatioMismatch = Boolean(
+                officialRatio &&
+                  officialRatio > 0 &&
+                  (asset.ratio_cedear === null ||
+                    asset.ratio_cedear === undefined ||
+                    Math.abs(asset.ratio_cedear - officialRatio) > 0.001)
+              );
 
               return (
                 <div
@@ -316,6 +623,17 @@ export function InvestmentsSettingsView() {
                         <span className="font-mono-num text-[11px] text-[#747b88]">
                           Ratio {asset.ratio_cedear}:1
                         </span>
+                      )}
+                      {hasRatioMismatch && officialRatio && (
+                        <Badge variant="warning" className="px-2 py-0 text-[10px]">
+                          Oficial{" "}
+                          {formatCedearRatioLabel(
+                            officialRatio,
+                            cedearRatiosSnapshot?.rawLabels?.[
+                              asset.ticker.toUpperCase()
+                            ]
+                          )}
+                        </Badge>
                       )}
                       {asset.quote_unit_divisor > 1 && (
                         <span className="font-mono-num text-[11px] text-[#747b88]">

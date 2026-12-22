@@ -43,6 +43,26 @@ export type MarketQuoteSource =
   | "SYNTHETIC"
   | "MANUAL";
 
+export type FixedIncomePaymentFrequency =
+  | "MENSUAL"
+  | "TRIMESTRAL"
+  | "SEMESTRAL"
+  | "ANUAL"
+  | "BULLET";
+
+export type FixedIncomeAmortizationType = "BULLET" | "ESCALONADA";
+
+export interface FixedIncomeMetadata {
+  fechaEmision?: string;
+  fechaVencimiento: string;
+  cuponAnualPct: number;
+  frecuenciaCupon: FixedIncomePaymentFrequency;
+  tipoAmortizacion: FixedIncomeAmortizationType;
+  monedaPago: Currency;
+  amortizacionesPersonalizadas?: { fecha: string; porcentajeVn: number }[];
+  notas?: string;
+}
+
 export interface InvestmentSettings {
   user_id?: string;
   dolar_referencia: InvestmentReferenceDollar;
@@ -51,6 +71,9 @@ export interface InvestmentSettings {
   derechos_mercado_pct: number;
   iva_comisiones_pct: number;
   swr_default_pct: number;
+  featured_watchlist?: string[];
+  telegram_alerts_enabled?: boolean;
+  target_weights_json?: Record<string, number>;
   created_at?: string;
   updated_at?: string;
 }
@@ -72,6 +95,7 @@ export interface InvestmentAsset {
   en_watchlist: boolean;
   precio_manual_ars: number | null;
   precio_manual_usd: number | null;
+  fixed_income_meta?: FixedIncomeMetadata | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -299,6 +323,8 @@ export interface RetirementScenario {
   usar_datos_finanzas: boolean;
   ventana_finanzas_meses: RetirementWindowMonths;
   es_principal: boolean;
+  volatilidad_anual_pct?: number;
+  ingreso_pasivo_extra_usd?: number;
   created_at?: string;
   updated_at?: string;
 }
@@ -311,6 +337,8 @@ export interface RetirementInput {
   gastoMensualObjetivoUsd: number;
   swrPct: number;
   capitalizacion?: RetirementCompounding;
+  volatilidadAnualPct?: number;
+  ingresoPasivoExtraUsd?: number;
 }
 
 export interface RetirementYearPoint {
@@ -697,6 +725,16 @@ export interface LiveValuationMetrics {
   valuationStatus: "INFRAVALORADA" | "JUSTA" | "SOBREVALORADA";
 }
 
+export interface CedearRatiosSnapshot {
+  ratios: Record<string, number>;
+  rawLabels?: Record<string, string>;
+  sources: Array<"BYMA_PDF" | "CVSA_XLSX">;
+  bymaPdfUrl: string | null;
+  cvsaXlsxUrl: string | null;
+  totalTickers: number;
+  updatedAt: string;
+}
+
 export interface HydratedInvestmentsData {
   mode: "supabase" | "demo";
   currentUser: Profile | null;
@@ -707,6 +745,7 @@ export interface HydratedInvestmentsData {
   valuations: SavedValuation[];
   exchangeRates: ExchangeRate[];
   initialQuotes: Record<string, MarketQuote>;
+  cedearRatiosSnapshot?: CedearRatiosSnapshot | null;
 }
 
 export interface HistoricalPricePoint {
@@ -986,4 +1025,52 @@ export interface FeaturedLiveEvaluation {
   distanceToEntryPct: number;
   estimatedLiveRtp10yPct: number | null;
   portfolioFit: FeaturedPortfolioFit;
+}
+
+export interface BilingualMoney {
+  usd: number;
+  ars: number;
+}
+
+export type BrokerId =
+  | "IOL"
+  | "BALANZ"
+  | "PPI"
+  | "BULL_MARKET"
+  | "COCOS"
+  | "BINANCE"
+  | "GENERICO";
+
+export interface ParsedBrokerRow {
+  rowId: string;
+  sourceLine: number;
+  broker: BrokerId;
+  ticker: string;
+  normalizedTicker: string;
+  nombreSugerido: string;
+  assetClass: InvestmentAssetClass;
+  tipo: InvestmentTransactionType;
+  fecha: string; // YYYY-MM-DD
+  cantidad: number;
+  precio_unitario: number;
+  moneda: Currency;
+  comision: number;
+  impuestos: number;
+  fx_rate_snapshot: number | null;
+  fx_rate_tipo: InvestmentFxType;
+  quote_unit_divisor: number;
+  ratio_cedear: number | null;
+  notas: string | null;
+  isDuplicate: boolean;
+  duplicateReason?: string;
+  confidence: "ALTA" | "MEDIA" | "BAJA";
+  warnings: string[];
+}
+
+export interface BrokerImportParseResult {
+  brokerDetectado: BrokerId;
+  parserUsado: "DETERMINISTICO" | "GEMINI_PDF" | "HIBRIDO";
+  totalFilasLeidas: number;
+  rows: ParsedBrokerRow[];
+  warnings: string[];
 }

@@ -45,7 +45,7 @@ const HistoryRequestSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
-  referenceDollar: z.enum(["CCL", "MEP"]).default("CCL"),
+  referenceDollar: z.enum(["CCL", "MEP"]).default("MEP"),
   forceRefresh: z.boolean().optional(),
 });
 

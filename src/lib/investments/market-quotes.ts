@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { computeYahooDailyChangePct } from "@/lib/investments/yahoo-chart-utils";
 import type { Currency, ExchangeRateType } from "@/types/finance";
 import type {
   InvestmentAsset,
@@ -18,14 +19,14 @@ interface MemoryCacheEntry {
 
 const memoryCache = new Map<string, MemoryCacheEntry>();
 
-type Data912Panel =
+export type Data912Panel =
   | "arg_cedears"
   | "arg_stocks"
   | "arg_bonds"
   | "arg_notes"
   | "arg_corp";
 
-interface Data912Row {
+export interface Data912Row {
   symbol: string;
   c: number;
   px_bid: number | null;
@@ -175,7 +176,7 @@ function toFiniteNumber(val: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-async function fetchData912Panel(
+export async function fetchData912Panel(
   panel: Data912Panel,
   forceRefresh: boolean
 ): Promise<Record<string, Data912Row>> {
@@ -329,7 +330,7 @@ async function fetchYahooQuote(
     );
   if (cached) return cached;
 
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
   const raw = await fetchJsonWithTimeout<{
     chart?: {
       result?: Array<{
@@ -351,14 +352,15 @@ async function fetchYahooQuote(
   const meta = raw?.chart?.result?.[0]?.meta;
   const price = toFiniteNumber(meta?.regularMarketPrice);
   if (price && price > 0) {
-    const prev =
-      toFiniteNumber(meta?.previousClose) ??
-      toFiniteNumber(meta?.chartPreviousClose);
-    const changePct =
-      prev && prev > 0 ? ((price - prev) / prev) * 100 : null;
+    const changePct = computeYahooDailyChangePct({
+      price,
+      previousClose: toFiniteNumber(meta?.previousClose),
+      chartPreviousClose: toFiniteNumber(meta?.chartPreviousClose),
+      isOneDayRange: true,
+    });
     const result: CachedSingleQuote = {
       price,
-      changePct: changePct !== null ? Number(changePct.toFixed(2)) : null,
+      changePct,
       volume: toFiniteNumber(meta?.regularMarketVolume),
       source: "YAHOO",
       updatedAt: new Date().toISOString(),
@@ -826,4 +828,31 @@ export async function resolveArbitrageSnapshot(params: {
     usaPriceUsd: yahooQuote && yahooQuote.price > 0 ? yahooQuote.price : null,
     fetchedAt: resolved.fetchedAt,
   };
+}
+
+/**
+ * Descarga (o lee desde caché compartida) múltiples paneles de data912 en paralelo.
+ */
+export async function fetchData912PanelsBatch(
+  panels: Data912Panel[],
+  forceRefresh = false
+): Promise<Record<Data912Panel, Record<string, Data912Row>>> {
+  const unique = Array.from(new Set(panels));
+  const entries = await Promise.all(
+    unique.map(async (panel) => {
+      const data = await fetchData912Panel(panel, forceRefresh);
+      return [panel, data] as const;
+    })
+  );
+  const out = {
+    arg_cedears: {},
+    arg_stocks: {},
+    arg_bonds: {},
+    arg_notes: {},
+    arg_corp: {},
+  } as Record<Data912Panel, Record<string, Data912Row>>;
+  for (const [panel, data] of entries) {
+    out[panel] = data;
+  }
+  return out;
 }

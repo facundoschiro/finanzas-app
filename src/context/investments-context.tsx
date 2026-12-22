@@ -10,13 +10,17 @@ import React, {
   useState,
 } from "react";
 import {
+  bulkCreateInvestmentTransactionsAction,
   createInvestmentTransactionAction,
   deleteInvestmentAssetAction,
   deleteInvestmentTransactionAction,
   deleteRetirementScenarioAction,
   deleteValuationAction,
+  saveTargetWeightsAction,
   toggleValuationFavoriteAction,
+  updateAssetFixedIncomeMetaAction,
   updateAssetManualPriceAction,
+  updateFeaturedWatchlistAction,
   updateInvestmentTransactionAction,
   upsertInvestmentAssetAction,
   upsertInvestmentSettingsAction,
@@ -37,7 +41,9 @@ import type {
   Profile,
 } from "@/types/finance";
 import type {
+  CedearRatiosSnapshot,
   FairValueProfile,
+  FixedIncomeMetadata,
   HydratedInvestmentsData,
   InvestmentAsset,
   InvestmentAssetClass,
@@ -60,6 +66,9 @@ import type {
 
 const THEME_STORAGE_KEY = "finanzas_theme";
 const LOCAL_INV_STORAGE_KEY = "inv_local_v1";
+const CEDEAR_RATIOS_STORAGE_KEY = "finanzas_inv_cedear_ratios_v1";
+const LEGACY_FEATURED_WATCHLIST_KEY = "finanzas_rgg_destacados_watchlist_v1";
+const ALT_LEGACY_WATCHLIST_KEY = "inv_destacados_watchlist_v1";
 
 export type AppTheme = "light" | "dark";
 
@@ -69,6 +78,11 @@ export interface OperationModalPreset {
   tipo?: InvestmentTransactionType;
   assetClass?: InvestmentAssetClass;
   editingTransaction?: InvestmentTransaction;
+  cantidad?: number;
+  precio_unitario?: number;
+  moneda?: Currency;
+  fecha?: string;
+  notas?: string;
 }
 
 export interface UpsertAssetInput {
@@ -87,6 +101,7 @@ export interface UpsertAssetInput {
   en_watchlist?: boolean;
   precio_manual_ars?: number | null;
   precio_manual_usd?: number | null;
+  fixed_income_meta?: FixedIncomeMetadata | null;
 }
 
 export interface CreateTransactionInput {
@@ -119,6 +134,8 @@ export interface SaveRetirementScenarioInput {
   usar_datos_finanzas: boolean;
   ventana_finanzas_meses: RetirementWindowMonths;
   es_principal?: boolean;
+  volatilidad_anual_pct?: number;
+  ingreso_pasivo_extra_usd?: number;
 }
 
 export interface SaveValuationInput {
@@ -173,11 +190,17 @@ interface InvestmentsContextValue {
   quotesLoading: boolean;
   lastQuotesUpdatedAt: string | null;
   ratesLoading: boolean;
+  cedearRatiosSnapshot: CedearRatiosSnapshot | null;
+  cedearRatiosMap: Record<string, number>;
+  cedearRatiosSyncing: boolean;
   portfolioSummary: PortfolioSummary;
   operationModalOpen: boolean;
   operationPreset: OperationModalPreset | null;
   openOperationModal: (preset?: OperationModalPreset) => void;
   closeOperationModal: () => void;
+  brokerImportModalOpen: boolean;
+  openBrokerImportModal: () => void;
+  closeBrokerImportModal: () => void;
   selectedAssetId: string | null;
   setSelectedAssetId: (id: string | null) => void;
   toast: ToastState | null;
@@ -185,8 +208,16 @@ interface InvestmentsContextValue {
   showToast: (message: string, kind?: "success" | "error") => void;
   refreshQuotes: (force?: boolean) => Promise<void>;
   refreshLiveRates: (notify?: boolean) => Promise<void>;
+  syncCedearRatios: (force?: boolean) => Promise<CedearRatiosSnapshot | null>;
   saveSettings: (next: InvestmentSettings) => Promise<boolean>;
+  setFeaturedWatchlist: (tickers: string[]) => Promise<boolean>;
+  toggleFeaturedWatchlist: (ticker: string) => Promise<boolean>;
+  saveTargetWeights: (weights: Record<string, number>) => Promise<boolean>;
   upsertAsset: (input: UpsertAssetInput) => Promise<InvestmentAsset | null>;
+  updateAssetFixedIncomeMeta: (
+    assetId: string,
+    meta: FixedIncomeMetadata | null
+  ) => Promise<boolean>;
   deleteAsset: (assetId: string) => Promise<boolean>;
   updateManualPrice: (params: {
     assetId: string;
@@ -194,6 +225,7 @@ interface InvestmentsContextValue {
     precio_manual_usd: number | null;
   }) => Promise<boolean>;
   createTransaction: (input: CreateTransactionInput) => Promise<boolean>;
+  bulkCreateTransactions: (inputs: CreateTransactionInput[]) => Promise<boolean>;
   updateTransaction: (
     txId: string,
     input: Omit<CreateTransactionInput, "new_asset">
@@ -254,13 +286,20 @@ export function InvestmentsProvider({
   const [theme, setTheme] = useState<AppTheme>("light");
   const [quotesLoading, setQuotesLoading] = useState(false);
   const [ratesLoading, setRatesLoading] = useState(false);
+  const [cedearRatiosSnapshot, setCedearRatiosSnapshot] =
+    useState<CedearRatiosSnapshot | null>(
+      initialData.cedearRatiosSnapshot ?? null
+    );
+  const [cedearRatiosSyncing, setCedearRatiosSyncing] = useState(false);
   const [operationModalOpen, setOperationModalOpen] = useState(false);
   const [operationPreset, setOperationPreset] =
     useState<OperationModalPreset | null>(null);
+  const [brokerImportModalOpen, setBrokerImportModalOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const demoHydratedRef = useRef(false);
+  const watchlistMigratedRef = useRef(false);
 
   const showToast = useCallback(
     (message: string, kind: "success" | "error" = "success") => {
@@ -332,7 +371,59 @@ export function InvestmentsProvider({
     } catch {
       // Ignore corrupt local state
     }
+    try {
+      const rawRatios = localStorage.getItem(CEDEAR_RATIOS_STORAGE_KEY);
+      if (rawRatios) {
+        const parsedRatios = JSON.parse(rawRatios) as CedearRatiosSnapshot;
+        if (parsedRatios && typeof parsedRatios.ratios === "object") {
+          setCedearRatiosSnapshot((prev) => prev ?? parsedRatios);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }, [mode]);
+
+  // Migración automática única de watchlist local de Destacados hacia Supabase
+  useEffect(() => {
+    if (watchlistMigratedRef.current) return;
+    watchlistMigratedRef.current = true;
+    try {
+      const raw =
+        localStorage.getItem(LEGACY_FEATURED_WATCHLIST_KEY) ??
+        localStorage.getItem(ALT_LEGACY_WATCHLIST_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) return;
+      const legacyTickers = Array.from(
+        new Set(
+          parsed
+            .filter((item): item is string => typeof item === "string")
+            .map((item) => item.trim().toUpperCase())
+            .filter(Boolean)
+        )
+      );
+      if (legacyTickers.length === 0) return;
+      if ((settings.featured_watchlist ?? []).length > 0) return;
+
+      if (mode === "demo") {
+        setSettings((prev) => {
+          const next = { ...prev, featured_watchlist: legacyTickers };
+          persistLocalDemo(next, assets, transactions);
+          return next;
+        });
+        return;
+      }
+
+      void updateFeaturedWatchlistAction(legacyTickers).then((res) => {
+        if (res.ok) {
+          setSettings((prev) => ({ ...prev, featured_watchlist: res.watchlist }));
+        }
+      });
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [mode, settings.featured_watchlist, assets, transactions]);
 
   const persistLocalDemo = useCallback(
     (
@@ -487,6 +578,9 @@ export function InvestmentsProvider({
         derechos_mercado_pct: next.derechos_mercado_pct,
         iva_comisiones_pct: next.iva_comisiones_pct,
         swr_default_pct: next.swr_default_pct,
+        featured_watchlist: next.featured_watchlist,
+        telegram_alerts_enabled: next.telegram_alerts_enabled,
+        target_weights_json: next.target_weights_json,
       });
 
       if (!res.ok) {
@@ -497,6 +591,76 @@ export function InvestmentsProvider({
       setSettings(res.settings);
       setDisplayCurrencyState(res.settings.moneda_display);
       showToast("Preferencias de Inversiones guardadas.");
+      return true;
+    },
+    [mode, assets, transactions, persistLocalDemo, showToast]
+  );
+
+  const setFeaturedWatchlist = useCallback(
+    async (tickers: string[]) => {
+      const clean = Array.from(
+        new Set(tickers.map((t) => t.trim().toUpperCase()).filter(Boolean))
+      );
+      try {
+        localStorage.setItem(LEGACY_FEATURED_WATCHLIST_KEY, JSON.stringify(clean));
+      } catch {
+        // Ignore storage errors
+      }
+
+      if (mode === "demo") {
+        setSettings((prev) => {
+          const next = { ...prev, featured_watchlist: clean };
+          persistLocalDemo(next, assets, transactions);
+          return next;
+        });
+        return true;
+      }
+
+      setSettings((prev) => ({ ...prev, featured_watchlist: clean }));
+      const res = await updateFeaturedWatchlistAction(clean);
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return false;
+      }
+      setSettings((prev) => ({ ...prev, featured_watchlist: res.watchlist }));
+      return true;
+    },
+    [mode, assets, transactions, persistLocalDemo, showToast]
+  );
+
+  const toggleFeaturedWatchlist = useCallback(
+    async (ticker: string) => {
+      const upper = ticker.trim().toUpperCase();
+      if (!upper) return false;
+      const current = settings.featured_watchlist ?? [];
+      const exists = current.includes(upper);
+      const next = exists
+        ? current.filter((item) => item !== upper)
+        : [...current, upper];
+      return await setFeaturedWatchlist(next);
+    },
+    [settings.featured_watchlist, setFeaturedWatchlist]
+  );
+
+  const saveTargetWeights = useCallback(
+    async (weights: Record<string, number>) => {
+      if (mode === "demo") {
+        setSettings((prev) => {
+          const next = { ...prev, target_weights_json: weights };
+          persistLocalDemo(next, assets, transactions);
+          return next;
+        });
+        showToast("Ponderaciones objetivo guardadas.");
+        return true;
+      }
+
+      const res = await saveTargetWeightsAction(weights);
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return false;
+      }
+      setSettings((prev) => ({ ...prev, target_weights_json: res.weights }));
+      showToast("Ponderaciones objetivo guardadas en Supabase.");
       return true;
     },
     [mode, assets, transactions, persistLocalDemo, showToast]
@@ -527,6 +691,10 @@ export function InvestmentsProvider({
           en_watchlist: input.en_watchlist ?? false,
           precio_manual_ars: input.precio_manual_ars ?? null,
           precio_manual_usd: input.precio_manual_usd ?? null,
+          fixed_income_meta:
+            input.fixed_income_meta !== undefined
+              ? input.fixed_income_meta
+              : existing?.fixed_income_meta ?? null,
           created_at: existing?.created_at ?? now,
           updated_at: now,
         };
@@ -565,6 +733,35 @@ export function InvestmentsProvider({
       refreshQuotes,
       showToast,
     ]
+  );
+
+  const updateAssetFixedIncomeMeta = useCallback(
+    async (assetId: string, meta: FixedIncomeMetadata | null) => {
+      if (mode === "demo") {
+        const nextAssets = assets.map((a) =>
+          a.id === assetId
+            ? { ...a, fixed_income_meta: meta, updated_at: new Date().toISOString() }
+            : a
+        );
+        setAssets(nextAssets);
+        persistLocalDemo(settings, nextAssets, transactions);
+        showToast("Cronograma de renta fija guardado.");
+        return true;
+      }
+
+      const res = await updateAssetFixedIncomeMetaAction({
+        assetId,
+        fixed_income_meta: meta,
+      });
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return false;
+      }
+      setAssets((prev) => prev.map((a) => (a.id === res.asset.id ? res.asset : a)));
+      showToast("Cronograma de renta fija guardado.");
+      return true;
+    },
+    [mode, assets, settings, transactions, persistLocalDemo, showToast]
   );
 
   const deleteAsset = useCallback(
@@ -761,6 +958,108 @@ export function InvestmentsProvider({
     ]
   );
 
+  const bulkCreateTransactions = useCallback(
+    async (inputs: CreateTransactionInput[]) => {
+      if (inputs.length === 0) return true;
+      if (mode === "demo") {
+        const now = new Date().toISOString();
+        let nextAssets = [...assets];
+        const newTxs: InvestmentTransaction[] = [];
+        for (const input of inputs) {
+          let targetAsset = input.asset_id
+            ? nextAssets.find((a) => a.id === input.asset_id) ?? null
+            : null;
+          if (!targetAsset && input.new_asset) {
+            const ticker = input.new_asset.ticker.trim().toUpperCase();
+            targetAsset =
+              nextAssets.find((a) => a.ticker.toUpperCase() === ticker) ?? null;
+            if (!targetAsset) {
+              targetAsset = {
+                id: `asset-${crypto.randomUUID()}`,
+                user_id: currentUser?.id ?? "local-user",
+                ticker,
+                ticker_usd: input.new_asset.ticker_usd?.toUpperCase() ?? null,
+                ticker_usa: input.new_asset.ticker_usa?.toUpperCase() ?? null,
+                fci_slug: input.new_asset.fci_slug ?? null,
+                nombre: input.new_asset.nombre.trim(),
+                asset_class: input.new_asset.asset_class,
+                valuation_profile: input.new_asset.valuation_profile,
+                moneda_cotizacion: input.new_asset.moneda_cotizacion,
+                ratio_cedear: input.new_asset.ratio_cedear ?? null,
+                quote_unit_divisor: input.new_asset.quote_unit_divisor || 1,
+                sector: input.new_asset.sector ?? null,
+                en_watchlist: input.new_asset.en_watchlist ?? false,
+                precio_manual_ars: input.new_asset.precio_manual_ars ?? null,
+                precio_manual_usd: input.new_asset.precio_manual_usd ?? null,
+                fixed_income_meta: input.new_asset.fixed_income_meta ?? null,
+                created_at: now,
+                updated_at: now,
+              };
+              nextAssets.push(targetAsset);
+            }
+          }
+          if (!targetAsset) continue;
+          newTxs.push({
+            id: `tx-${crypto.randomUUID()}`,
+            user_id: currentUser?.id ?? "local-user",
+            asset_id: targetAsset.id,
+            tipo: input.tipo,
+            fecha: input.fecha,
+            cantidad: input.cantidad,
+            precio_unitario: input.precio_unitario,
+            moneda: input.moneda,
+            comision: input.comision,
+            impuestos: input.impuestos,
+            fx_rate_snapshot: input.fx_rate_snapshot,
+            fx_rate_tipo: input.fx_rate_tipo,
+            split_factor: input.split_factor ?? null,
+            broker: input.broker ?? null,
+            notas: input.notas ?? null,
+            created_at: now,
+            updated_at: now,
+          });
+        }
+        nextAssets = nextAssets.sort((a, b) => a.ticker.localeCompare(b.ticker));
+        const nextTxs = [...newTxs, ...transactions];
+        setAssets(nextAssets);
+        setTransactions(nextTxs);
+        persistLocalDemo(settings, nextAssets, nextTxs);
+        void refreshQuotes(false, nextAssets);
+        showToast(`${newTxs.length} operaciones importadas en Portfolio.`);
+        return true;
+      }
+
+      const res = await bulkCreateInvestmentTransactionsAction(inputs);
+      if (!res.ok) {
+        showToast(res.error, "error");
+        return false;
+      }
+
+      const mergedById = new Map(assets.map((a) => [a.id, a]));
+      for (const a of res.assets) {
+        mergedById.set(a.id, a);
+      }
+      const nextAssets = Array.from(mergedById.values()).sort((a, b) =>
+        a.ticker.localeCompare(b.ticker)
+      );
+      setAssets(nextAssets);
+      setTransactions((prev) => [...res.transactions, ...prev]);
+      void refreshQuotes(false, res.assets);
+      showToast(`${res.transactions.length} operaciones importadas en Supabase.`);
+      return true;
+    },
+    [
+      mode,
+      assets,
+      currentUser?.id,
+      transactions,
+      settings,
+      persistLocalDemo,
+      refreshQuotes,
+      showToast,
+    ]
+  );
+
   const updateTransaction = useCallback(
     async (txId: string, input: Omit<CreateTransactionInput, "new_asset">) => {
       if (mode === "demo") {
@@ -847,6 +1146,8 @@ export function InvestmentsProvider({
           usar_datos_finanzas: input.usar_datos_finanzas,
           ventana_finanzas_meses: input.ventana_finanzas_meses,
           es_principal: Boolean(input.es_principal),
+          volatilidad_anual_pct: input.volatilidad_anual_pct ?? 15,
+          ingreso_pasivo_extra_usd: input.ingreso_pasivo_extra_usd ?? 0,
           created_at: now,
           updated_at: now,
         };
@@ -1122,6 +1423,74 @@ export function InvestmentsProvider({
     setOperationPreset(null);
   }, []);
 
+  const openBrokerImportModal = useCallback(() => {
+    setBrokerImportModalOpen(true);
+  }, []);
+
+  const closeBrokerImportModal = useCallback(() => {
+    setBrokerImportModalOpen(false);
+  }, []);
+
+  const cedearRatiosMap = useMemo(
+    () => cedearRatiosSnapshot?.ratios ?? {},
+    [cedearRatiosSnapshot]
+  );
+
+  const syncCedearRatios = useCallback(
+    async (force = true): Promise<CedearRatiosSnapshot | null> => {
+      setCedearRatiosSyncing(true);
+      try {
+        const res = await fetch("/api/investments/cedear-ratios", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ forceRefresh: force }),
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          snapshot?: CedearRatiosSnapshot | null;
+          error?: string;
+        };
+        if (json.snapshot) {
+          setCedearRatiosSnapshot(json.snapshot);
+          if (mode === "demo") {
+            try {
+              localStorage.setItem(
+                CEDEAR_RATIOS_STORAGE_KEY,
+                JSON.stringify(json.snapshot)
+              );
+            } catch {
+              // Ignore storage errors
+            }
+          }
+        }
+        if (!res.ok || !json.ok || !json.snapshot) {
+          showToast(
+            json.error ??
+              "No se pudieron actualizar los ratios oficiales de CEDEARs.",
+            "error"
+          );
+          return json.snapshot ?? null;
+        }
+        const srcNames = json.snapshot.sources
+          .map((s) => (s === "BYMA_PDF" ? "BYMA" : "Caja de Valores"))
+          .join(" + ");
+        showToast(
+          `Ratios oficiales actualizados: ${json.snapshot.totalTickers} CEDEARs (${srcNames || "oficial"}).`
+        );
+        return json.snapshot;
+      } catch {
+        showToast(
+          "Error de red al sincronizar ratios oficiales de CEDEARs.",
+          "error"
+        );
+        return null;
+      } finally {
+        setCedearRatiosSyncing(false);
+      }
+    },
+    [mode, showToast]
+  );
+
   const portfolioSummary = useMemo(
     () =>
       calculatePortfolioSummary({
@@ -1152,11 +1521,17 @@ export function InvestmentsProvider({
     quotesLoading,
     lastQuotesUpdatedAt,
     ratesLoading,
+    cedearRatiosSnapshot,
+    cedearRatiosMap,
+    cedearRatiosSyncing,
     portfolioSummary,
     operationModalOpen,
     operationPreset,
     openOperationModal,
     closeOperationModal,
+    brokerImportModalOpen,
+    openBrokerImportModal,
+    closeBrokerImportModal,
     selectedAssetId,
     setSelectedAssetId,
     toast,
@@ -1164,11 +1539,17 @@ export function InvestmentsProvider({
     showToast,
     refreshQuotes: (force = false) => refreshQuotes(force),
     refreshLiveRates,
+    syncCedearRatios,
     saveSettings,
+    setFeaturedWatchlist,
+    toggleFeaturedWatchlist,
+    saveTargetWeights,
     upsertAsset,
+    updateAssetFixedIncomeMeta,
     deleteAsset,
     updateManualPrice,
     createTransaction,
+    bulkCreateTransactions,
     updateTransaction,
     deleteTransaction,
     saveRetirementScenario,

@@ -11,6 +11,7 @@ import {
   evaluateFeaturedValuationLive,
   mapToMacroSectorGroup,
 } from "../src/lib/investments/destacados-engine";
+import { computeYahooDailyChangePct } from "../src/lib/investments/yahoo-chart-utils";
 import type {
   InvestmentAsset,
   PortfolioPosition,
@@ -421,5 +422,72 @@ describe("CEDEARs Destacados Engine — Evaluación en Vivo y Encaje de Cartera"
       cclRate: 1200,
     });
     assert.equal(evOver.portfolioFit.weightStatus, "SOBRE_PESO");
+  });
+});
+
+describe("Yahoo Chart v8 — Cálculo de variación diaria sin desvío multi-día", () => {
+  it("calcula el cambio diario real de BABA en range=1d sin usar el cierre de hace 5 días", () => {
+    const res = computeYahooDailyChangePct({
+      price: 83.81,
+      previousClose: null,
+      chartPreviousClose: 84.72,
+      isOneDayRange: true,
+    });
+    assert.equal(res, -1.07);
+  });
+
+  it("ignora chartPreviousClose fuera de range=1d y usa cierres diarios previos o retorna null si no hay", () => {
+    const withDailyCloses = computeYahooDailyChangePct({
+      price: 83.81,
+      previousClose: null,
+      chartPreviousClose: 82.9,
+      isOneDayRange: false,
+      dailyCloses: [82.92, 83.58, 83.64, 84.72, 83.81],
+    });
+    assert.equal(withDailyCloses, -1.07);
+
+    const weeklyWithoutPrev = computeYahooDailyChangePct({
+      price: 83.81,
+      previousClose: null,
+      chartPreviousClose: 82.9,
+      isOneDayRange: false,
+    });
+    assert.equal(weeklyWithoutPrev, null);
+  });
+
+  it("prioriza previousClose cuando viene explícito y retorna null para precios inválidos", () => {
+    const explicitPrev = computeYahooDailyChangePct({
+      price: 83.81,
+      previousClose: 84.72,
+      chartPreviousClose: 82.9,
+      isOneDayRange: true,
+      dailyCloses: [80, 81, 83.81],
+    });
+    assert.equal(explicitPrev, -1.07);
+
+    assert.equal(
+      computeYahooDailyChangePct({
+        price: 0,
+        previousClose: 84.72,
+        isOneDayRange: true,
+      }),
+      null
+    );
+    assert.equal(
+      computeYahooDailyChangePct({
+        price: null,
+        chartPreviousClose: 84.72,
+        isOneDayRange: true,
+      }),
+      null
+    );
+    assert.equal(
+      computeYahooDailyChangePct({
+        price: Number.NaN,
+        chartPreviousClose: 84.72,
+        isOneDayRange: true,
+      }),
+      null
+    );
   });
 });

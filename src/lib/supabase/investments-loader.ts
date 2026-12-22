@@ -4,12 +4,14 @@ import {
   getLatestRatesMap,
 } from "@/lib/finance/exchange-rate";
 import { DEFAULT_INVESTMENT_SETTINGS } from "@/lib/investments/catalog";
+import { getCachedCedearRatiosSnapshot } from "@/lib/investments/cedear-ratios-sync";
 import { resolveQuotesForAssets } from "@/lib/investments/market-quotes";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isMfaChallengeRequired } from "@/lib/supabase/mfa";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getTodayIso } from "@/lib/utils";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ExchangeRate, Profile } from "@/types/finance";
 import type {
   FairValueProfile,
@@ -59,6 +61,12 @@ function normalizeAssetRow(row: Record<string, unknown>): InvestmentAsset {
       row.precio_manual_usd !== null && row.precio_manual_usd !== undefined
         ? Number(row.precio_manual_usd)
         : null,
+    fixed_income_meta:
+      row.fixed_income_meta &&
+      typeof row.fixed_income_meta === "object" &&
+      !Array.isArray(row.fixed_income_meta)
+        ? (row.fixed_income_meta as InvestmentAsset["fixed_income_meta"])
+        : null,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
   };
@@ -80,7 +88,7 @@ function normalizeTransactionRow(
     impuestos: Number(row.impuestos) || 0,
     fx_rate_snapshot: Number(row.fx_rate_snapshot) || 1,
     fx_rate_tipo:
-      (row.fx_rate_tipo as InvestmentTransaction["fx_rate_tipo"]) ?? "CCL",
+      (row.fx_rate_tipo as InvestmentTransaction["fx_rate_tipo"]) ?? "MEP",
     split_factor:
       row.split_factor !== null && row.split_factor !== undefined
         ? Number(row.split_factor)
@@ -106,7 +114,7 @@ function normalizeSettingsRow(
   return {
     user_id: userId,
     dolar_referencia:
-      row.dolar_referencia === "MEP" ? "MEP" : "CCL",
+      row.dolar_referencia === "CCL" ? "CCL" : "MEP",
     moneda_display: row.moneda_display === "ARS" ? "ARS" : "USD",
     comision_broker_pct:
       row.comision_broker_pct !== undefined
@@ -124,6 +132,29 @@ function normalizeSettingsRow(
       row.swr_default_pct !== undefined
         ? Number(row.swr_default_pct)
         : DEFAULT_INVESTMENT_SETTINGS.swr_default_pct,
+    featured_watchlist: Array.isArray(row.featured_watchlist)
+      ? row.featured_watchlist
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim().toUpperCase())
+          .filter(Boolean)
+      : [],
+    telegram_alerts_enabled:
+      typeof row.telegram_alerts_enabled === "boolean"
+        ? row.telegram_alerts_enabled
+        : true,
+    target_weights_json:
+      row.target_weights_json &&
+      typeof row.target_weights_json === "object" &&
+      !Array.isArray(row.target_weights_json)
+        ? Object.fromEntries(
+            Object.entries(row.target_weights_json as Record<string, unknown>)
+              .map(([k, v]): [string, number] => [k, Number(v)])
+              .filter(
+                (entry): entry is [string, number] =>
+                  Number.isFinite(entry[1]) && entry[1] >= 0
+              )
+          )
+        : {},
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
   };
@@ -149,6 +180,16 @@ function normalizeRetirementScenarioRow(
     usar_datos_finanzas: Boolean(row.usar_datos_finanzas),
     ventana_finanzas_meses: ventana,
     es_principal: Boolean(row.es_principal),
+    volatilidad_anual_pct:
+      row.volatilidad_anual_pct !== undefined &&
+      row.volatilidad_anual_pct !== null
+        ? Number(row.volatilidad_anual_pct)
+        : 15,
+    ingreso_pasivo_extra_usd:
+      row.ingreso_pasivo_extra_usd !== undefined &&
+      row.ingreso_pasivo_extra_usd !== null
+        ? Number(row.ingreso_pasivo_extra_usd)
+        : 0,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
   };
@@ -267,39 +308,19 @@ export function buildEmptyInvestmentsSnapshot(): HydratedInvestmentsData {
     valuations: [],
     exchangeRates: [],
     initialQuotes: {},
+    cedearRatiosSnapshot: null,
   };
 }
 
-export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsData | null> {
-  if (!isSupabaseConfigured()) {
-    return null;
+export async function loadInvestmentsDataForUser(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: {
+    email?: string;
+    userMetadata?: Record<string, unknown>;
+    skipQuoteResolution?: boolean;
   }
-
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) return null;
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const hasVerifiedFactor = (user.factors ?? []).some(
-    (factor) => factor.status === "verified"
-  );
-  const { data: aalData } =
-    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-
-  if (
-    isMfaChallengeRequired({
-      currentLevel: aalData?.currentLevel,
-      nextLevel: aalData?.nextLevel,
-      hasVerifiedFactor,
-    })
-  ) {
-    return null;
-  }
-
+): Promise<HydratedInvestmentsData> {
   const [
     { data: profileData },
     { data: settingsData },
@@ -308,37 +329,38 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     { data: scenariosData },
     { data: valuationsData },
     { data: ratesData },
+    cedearRatiosSnapshot,
   ] = await Promise.all([
-    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
     supabase
       .from("inv_user_settings")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .maybeSingle()
       .then((res) => (res.error ? { data: null } : res)),
     supabase
       .from("inv_assets")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("ticker", { ascending: true })
       .then((res) => (res.error ? { data: [] } : res)),
     supabase
       .from("inv_transactions")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("fecha", { ascending: false })
       .order("created_at", { ascending: false })
       .then((res) => (res.error ? { data: [] } : res)),
     supabase
       .from("inv_retirement_scenarios")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("created_at", { ascending: false })
       .then((res) => (res.error ? { data: [] } : res)),
     supabase
       .from("inv_valuations")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", userId)
       .order("margen_seguridad_pct", { ascending: false })
       .then((res) => (res.error ? { data: [] } : res)),
     supabase
@@ -347,16 +369,17 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
       .order("fecha", { ascending: false })
       .limit(150)
       .then((res) => (res.error ? { data: [] } : res)),
+    getCachedCedearRatiosSnapshot(supabase).catch(() => null),
   ]);
 
   const currentUser: Profile = (profileData as Profile | null) ?? {
-    id: user.id,
+    id: userId,
     nombre:
-      (user.user_metadata?.full_name as string | undefined) ||
-      (user.user_metadata?.name as string | undefined) ||
-      user.email?.split("@")[0] ||
+      (options?.userMetadata?.full_name as string | undefined) ||
+      (options?.userMetadata?.name as string | undefined) ||
+      options?.email?.split("@")[0] ||
       "Usuario",
-    email: user.email ?? "",
+    email: options?.email ?? "",
     telegram_chat_id: null,
   };
 
@@ -370,7 +393,6 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     venta: Number(r.venta) || 0,
   }));
 
-  // Asegurar presencia de MEP y CCL del día si aún no corrió cron hoy
   const today = getTodayIso();
   const hasTodayMep = exchangeRates.some(
     (r) => r.tipo === "MEP" && r.fecha === today
@@ -413,7 +435,7 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
   ).map(normalizeValuationRow);
   const settings = normalizeSettingsRow(
     settingsData as Record<string, unknown> | null,
-    user.id
+    userId
   );
 
   const ratesMap =
@@ -422,7 +444,7 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
       : DEFAULT_FALLBACK_RATES;
 
   let initialQuotes = {};
-  if (assets.length > 0) {
+  if (!options?.skipQuoteResolution && assets.length > 0) {
     try {
       const resolved = await resolveQuotesForAssets({
         assets,
@@ -445,5 +467,42 @@ export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsD
     valuations,
     exchangeRates,
     initialQuotes,
+    cedearRatiosSnapshot,
   };
+}
+
+export async function loadInitialInvestmentsData(): Promise<HydratedInvestmentsData | null> {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return null;
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return null;
+
+  const hasVerifiedFactor = (user.factors ?? []).some(
+    (factor) => factor.status === "verified"
+  );
+  const { data: aalData } =
+    await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+
+  if (
+    isMfaChallengeRequired({
+      currentLevel: aalData?.currentLevel,
+      nextLevel: aalData?.nextLevel,
+      hasVerifiedFactor,
+    })
+  ) {
+    return null;
+  }
+
+  return loadInvestmentsDataForUser(supabase, user.id, {
+    email: user.email,
+    userMetadata: user.user_metadata,
+  });
 }

@@ -81,6 +81,7 @@ export function OperationModal() {
     quotes,
     settings,
     latestRatesMap,
+    cedearRatiosMap,
     operationModalOpen,
     operationPreset,
     closeOperationModal,
@@ -116,7 +117,7 @@ export function OperationModal() {
   const [activeQuote, setActiveQuote] = useState<MarketQuote | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [moneda, setMoneda] = useState<Currency>("ARS");
-  const [fxTipo, setFxTipo] = useState<InvestmentFxType>("CCL");
+  const [fxTipo, setFxTipo] = useState<InvestmentFxType>("MEP");
   const [fxRate, setFxRate] = useState("");
   const [fxManualTouched, setFxManualTouched] = useState(false);
   const [fxLoading, setFxLoading] = useState(false);
@@ -166,17 +167,28 @@ export function OperationModal() {
 
     const presetTipo = operationPreset?.tipo ?? "COMPRA";
     setTipo(presetTipo);
-    setFecha(getTodayIso());
-    setCantidad("");
-    setPrecio("");
-    setPriceManualTouched(false);
+    setFecha(
+      operationPreset?.fecha && /^\d{4}-\d{2}-\d{2}$/.test(operationPreset.fecha)
+        ? operationPreset.fecha
+        : getTodayIso()
+    );
+    setCantidad(
+      typeof operationPreset?.cantidad === "number" && operationPreset.cantidad > 0
+        ? String(operationPreset.cantidad)
+        : ""
+    );
+    const hasPresetPrecio =
+      typeof operationPreset?.precio_unitario === "number" &&
+      operationPreset.precio_unitario > 0;
+    setPrecio(hasPresetPrecio ? String(operationPreset.precio_unitario) : "");
+    setPriceManualTouched(hasPresetPrecio);
     setActiveQuote(null);
     setComision("0");
     setImpuestos("0");
     setFeesAutoEnabled(presetTipo === "COMPRA" || presetTipo === "VENTA");
     setSplitFactor("2");
     setBroker("IOL");
-    setNotas("");
+    setNotas(operationPreset?.notas ?? "");
     setFxManualTouched(false);
 
     if (operationPreset?.assetId) {
@@ -191,7 +203,7 @@ export function OperationModal() {
             : target.asset_class === "CEDEAR" || target.asset_class === "ETF"
               ? settings.dolar_referencia
               : meta.defaultFxType;
-        setMoneda(target.moneda_cotizacion);
+        setMoneda(operationPreset?.moneda ?? target.moneda_cotizacion);
         setFxTipo(defaultFxTipo);
         const rateKey =
           defaultFxTipo === "USD_DIRECTO" || defaultFxTipo === "MANUAL"
@@ -224,7 +236,7 @@ export function OperationModal() {
             : existing.asset_class === "CEDEAR" || existing.asset_class === "ETF"
               ? settings.dolar_referencia
               : meta.defaultFxType;
-        setMoneda(existing.moneda_cotizacion);
+        setMoneda(operationPreset?.moneda ?? existing.moneda_cotizacion);
         setFxTipo(defaultFxTipo);
         const rateKey =
           defaultFxTipo === "USD_DIRECTO" || defaultFxTipo === "MANUAL"
@@ -253,7 +265,9 @@ export function OperationModal() {
             : seed.asset_class === "CEDEAR" || seed.asset_class === "ETF"
               ? settings.dolar_referencia
               : meta.defaultFxType;
-        setMoneda(seed.moneda_cotizacion ?? meta.defaultCurrency);
+        setMoneda(
+          operationPreset?.moneda ?? seed.moneda_cotizacion ?? meta.defaultCurrency
+        );
         setFxTipo(defaultFxTipo);
         const rateKey =
           defaultFxTipo === "USD_DIRECTO" || defaultFxTipo === "MANUAL"
@@ -273,7 +287,7 @@ export function OperationModal() {
       setCustomDivisor(String(meta.defaultQuoteUnitDivisor));
       setCustomCurrency(meta.defaultCurrency);
       setCustomValuationProfile(meta.defaultValuationProfile);
-      setMoneda(meta.defaultCurrency);
+      setMoneda(operationPreset?.moneda ?? meta.defaultCurrency);
       const nextFxTipo =
         presetClass === "CEDEAR" || presetClass === "ETF"
           ? settings.dolar_referencia
@@ -285,7 +299,7 @@ export function OperationModal() {
           : nextFxTipo;
       setFxRate(String(latestRatesMap[rateKey] || latestRatesMap.CCL));
     } else {
-      setMoneda("ARS");
+      setMoneda(operationPreset?.moneda ?? "ARS");
       setFxTipo(settings.dolar_referencia);
       setFxRate(String(latestRatesMap[settings.dolar_referencia]));
     }
@@ -420,7 +434,10 @@ export function OperationModal() {
             asset_class: choice.seed.asset_class,
             valuation_profile: choice.seed.valuation_profile,
             moneda_cotizacion: choice.seed.moneda_cotizacion,
-            ratio_cedear: choice.seed.ratio_cedear ?? null,
+            ratio_cedear:
+              cedearRatiosMap[choice.seed.ticker.toUpperCase()] ??
+              choice.seed.ratio_cedear ??
+              null,
             quote_unit_divisor:
               choice.seed.quote_unit_divisor ??
               ASSET_CLASS_META[choice.seed.asset_class].defaultQuoteUnitDivisor,
@@ -733,7 +750,10 @@ export function OperationModal() {
           asset_class: choice.seed.asset_class,
           valuation_profile: choice.seed.valuation_profile,
           moneda_cotizacion: choice.seed.moneda_cotizacion,
-          ratio_cedear: choice.seed.ratio_cedear ?? null,
+          ratio_cedear:
+            cedearRatiosMap[choice.seed.ticker.toUpperCase()] ??
+            choice.seed.ratio_cedear ??
+            null,
           quote_unit_divisor:
             choice.seed.quote_unit_divisor ??
             ASSET_CLASS_META[choice.seed.asset_class].defaultQuoteUnitDivisor,
@@ -1092,6 +1112,10 @@ export function OperationModal() {
 
                 {filteredSuggestions.catalogMatches.map((seed) => {
                   const meta = ASSET_CLASS_META[seed.asset_class];
+                  const seedRatio =
+                    cedearRatiosMap[seed.ticker.toUpperCase()] ??
+                    seed.ratio_cedear ??
+                    null;
                   return (
                     <button
                       key={seed.ticker}
@@ -1117,9 +1141,9 @@ export function OperationModal() {
                           {seed.nombre}
                         </p>
                       </div>
-                      {seed.ratio_cedear ? (
+                      {seedRatio ? (
                         <span className="font-mono-num shrink-0 text-[10px] text-[#747b88]">
-                          {seed.ratio_cedear}:1
+                          {seedRatio}:1
                         </span>
                       ) : (seed.quote_unit_divisor ?? 1) > 1 ? (
                         <span className="font-mono-num shrink-0 text-[10px] text-[#747b88]">
@@ -1336,8 +1360,8 @@ export function OperationModal() {
                 }}
                 className={inputClass}
               >
-                <option value="CCL">Dólar CCL (recomendado CEDEAR)</option>
-                <option value="MEP">Dólar MEP</option>
+                <option value="MEP">Dólar MEP (recomendado Argentina)</option>
+                <option value="CCL">Dólar CCL</option>
                 <option value="CRIPTO">Dólar Cripto</option>
                 <option value="OFICIAL">Dólar Oficial</option>
                 <option value="USD_DIRECTO">USD Directo (valuar al CCL/MEP)</option>

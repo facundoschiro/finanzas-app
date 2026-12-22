@@ -54,6 +54,7 @@ export function AssetDetailModal() {
     setSelectedAssetId,
     openOperationModal,
     upsertAsset,
+    updateAssetFixedIncomeMeta,
     updateManualPrice,
     deleteTransaction,
   } = useInvestments();
@@ -70,6 +71,13 @@ export function AssetDetailModal() {
   const [tickerUsaStr, setTickerUsaStr] = useState("");
   const [fciSlugStr, setFciSlugStr] = useState("");
   const [manualPriceStr, setManualPriceStr] = useState("");
+  const [fiMaturity, setFiMaturity] = useState("2030-12-31");
+  const [fiCouponPct, setFiCouponPct] = useState("8");
+  const [fiFreq, setFiFreq] = useState<
+    "MENSUAL" | "TRIMESTRAL" | "SEMESTRAL" | "ANUAL" | "BULLET"
+  >("SEMESTRAL");
+  const [fiAmortType, setFiAmortType] = useState<"BULLET" | "ESCALONADA">("BULLET");
+  const [fiCurrency, setFiCurrency] = useState<"USD" | "ARS">("USD");
   const [savingConfig, setSavingConfig] = useState(false);
 
   const asset = useMemo(
@@ -151,6 +159,19 @@ export function AssetDetailModal() {
     setTickerUsdStr(asset.ticker_usd ?? "");
     setTickerUsaStr(asset.ticker_usa ?? "");
     setFciSlugStr(asset.fci_slug ?? "");
+    if (asset.fixed_income_meta) {
+      setFiMaturity(asset.fixed_income_meta.fechaVencimiento);
+      setFiCouponPct(String(asset.fixed_income_meta.cuponAnualPct));
+      setFiFreq(asset.fixed_income_meta.frecuenciaCupon);
+      setFiAmortType(asset.fixed_income_meta.tipoAmortizacion);
+      setFiCurrency(asset.fixed_income_meta.monedaPago);
+    } else {
+      setFiMaturity("2030-12-31");
+      setFiCouponPct("8");
+      setFiFreq("SEMESTRAL");
+      setFiAmortType("BULLET");
+      setFiCurrency("USD");
+    }
     if (asset.moneda_cotizacion === "USD") {
       setManualPriceStr(
         asset.precio_manual_usd ? String(asset.precio_manual_usd) : ""
@@ -195,6 +216,17 @@ export function AssetDetailModal() {
           asset.moneda_cotizacion === "ARS" && manualNum > 0 ? manualNum : null,
         precio_manual_usd:
           asset.moneda_cotizacion === "USD" && manualNum > 0 ? manualNum : null,
+        ...(asset.asset_class === "BONO" || asset.asset_class === "ON"
+          ? {
+              fixed_income_meta: {
+                fechaVencimiento: fiMaturity,
+                cuponAnualPct: Math.max(0, Number(fiCouponPct.replace(",", ".")) || 0),
+                frecuenciaCupon: fiFreq,
+                tipoAmortizacion: fiAmortType,
+                monedaPago: fiCurrency,
+              },
+            }
+          : {}),
       });
       setConfigOpen(false);
     } finally {
@@ -507,6 +539,102 @@ export function AssetDetailModal() {
                     }
                     className={`${inputClass} font-mono-num`}
                   />
+                </div>
+              </div>
+            )}
+
+            {(asset.asset_class === "BONO" || asset.asset_class === "ON") && (
+              <div className="space-y-2 rounded-xl border border-[#e2dfd6] bg-[#faf9f6] p-3 dark:border-[#242e40] dark:bg-[#171d29]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-[#111318] dark:text-[#f3f4f6]">
+                    Cronograma de Renta Fija (Custom)
+                  </span>
+                  {asset.fixed_income_meta && (
+                    <button
+                      type="button"
+                      onClick={() => void updateAssetFixedIncomeMeta(asset.id, null)}
+                      className="text-[10px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                    >
+                      Usar preset oficial
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-[#5e6573]">
+                      Vencimiento
+                    </label>
+                    <input
+                      type="date"
+                      value={fiMaturity}
+                      onChange={(e) => setFiMaturity(e.target.value)}
+                      className={inputClass}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-[#5e6573]">
+                      Cupón Anual (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={fiCouponPct}
+                      onChange={(e) => setFiCouponPct(e.target.value)}
+                      className={`${inputClass} font-mono-num`}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-[#5e6573]">
+                      Frecuencia Cupón
+                    </label>
+                    <select
+                      value={fiFreq}
+                      onChange={(e) =>
+                        setFiFreq(
+                          e.target.value as
+                            | "MENSUAL"
+                            | "TRIMESTRAL"
+                            | "SEMESTRAL"
+                            | "ANUAL"
+                            | "BULLET"
+                        )
+                      }
+                      className={inputClass}
+                    >
+                      <option value="MENSUAL">Mensual</option>
+                      <option value="TRIMESTRAL">Trimestral</option>
+                      <option value="SEMESTRAL">Semestral</option>
+                      <option value="ANUAL">Anual</option>
+                      <option value="BULLET">Al vencimiento (Bullet)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-semibold text-[#5e6573]">
+                      Amortización / Moneda
+                    </label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={fiAmortType}
+                        onChange={(e) =>
+                          setFiAmortType(e.target.value as "BULLET" | "ESCALONADA")
+                        }
+                        className={inputClass}
+                      >
+                        <option value="BULLET">Bullet</option>
+                        <option value="ESCALONADA">Escalonada</option>
+                      </select>
+                      <select
+                        value={fiCurrency}
+                        onChange={(e) =>
+                          setFiCurrency(e.target.value as "USD" | "ARS")
+                        }
+                        className={`${inputClass} w-20`}
+                      >
+                        <option value="USD">USD</option>
+                        <option value="ARS">ARS</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

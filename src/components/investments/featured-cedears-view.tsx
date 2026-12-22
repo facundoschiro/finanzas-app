@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Award,
+  Bell,
   Briefcase,
   Check,
   Clock,
@@ -26,7 +27,6 @@ import {
   FEATURED_USA_TICKERS,
 } from "@/lib/investments/destacados-data";
 import { evaluateFeaturedValuationLive } from "@/lib/investments/destacados-engine";
-import { getCountryDividendTaxInfo } from "@/lib/investments/valuation-engine";
 import { cn } from "@/lib/utils";
 import type {
   FeaturedLiveEvaluation,
@@ -51,8 +51,6 @@ import {
   getMoSColorClass,
   getPillButtonClass,
 } from "./featured-ui-helpers";
-
-const WATCHLIST_STORAGE_KEY = "finanzas_rgg_destacados_watchlist_v1";
 
 type PulseFilterKey =
   | "NONE"
@@ -80,11 +78,15 @@ export function FeaturedCedearsView({
 }: FeaturedCedearsViewProps) {
   const {
     assets,
+    settings,
     portfolioSummary,
     latestRatesMap,
     openOperationModal,
+    toggleFeaturedWatchlist,
     showToast,
   } = useInvestments();
+
+  const [checkingAlerts, setCheckingAlerts] = useState(false);
 
   const [livePrices, setLivePrices] = useState<Record<string, LiveTickerPrice>>(
     {}
@@ -109,8 +111,15 @@ export function FeaturedCedearsView({
   const [sortBy, setSortBy] = useState<SortKey>("cercania");
   const [desktopMode, setDesktopMode] = useState<"table" | "cards">("table");
 
-  // Estado interactivo de usuario
-  const [watchlistTickers, setWatchlistTickers] = useState<string[]>([]);
+  // Watchlist sincronizada en la nube (inv_user_settings.featured_watchlist + Demo local)
+  const watchlistTickers = useMemo(
+    () =>
+      (settings.featured_watchlist ?? [])
+        .map((t) => t.toUpperCase())
+        .filter((t) => Boolean(FEATURED_CEDEARS_BY_TICKER[t])),
+    [settings.featured_watchlist]
+  );
+
   const [compareTickers, setCompareTickers] = useState<string[]>(
     initialCompareTickers
   );
@@ -119,23 +128,56 @@ export function FeaturedCedearsView({
   );
   const [compareModalOpen, setCompareModalOpen] = useState(false);
 
-  // Cargar "En mi mira" de localStorage
-  useEffect(() => {
+  const handleCheckAlertsNow = useCallback(async () => {
+    setCheckingAlerts(true);
     try {
-      const raw = window.localStorage.getItem(WATCHLIST_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        const clean = parsed
-          .filter((x): x is string => typeof x === "string")
-          .map((t) => t.toUpperCase())
-          .filter((t) => Boolean(FEATURED_CEDEARS_BY_TICKER[t]));
-        setWatchlistTickers(clean);
+      const res = await fetch("/api/investments/check-alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forceResend: false }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        report?: {
+          evaluatedCount: number;
+          actionableCount: number;
+          newTransitionsCount: number;
+          sentToTelegram: boolean;
+          skippedNoChatId?: boolean;
+        };
+      };
+      if (!res.ok || !json.ok) {
+        showToast(json.error ?? "No se pudieron chequear las alertas.", "error");
+        return;
+      }
+      if (json.message) {
+        showToast(json.message);
+        return;
+      }
+      const r = json.report;
+      if (!r) return;
+      if (r.sentToTelegram) {
+        showToast(
+          `Telegram enviado: ${r.newTransitionsCount} novedad(es) de ${r.evaluatedCount} activos revisados.`
+        );
+      } else if (r.skippedNoChatId && r.newTransitionsCount > 0) {
+        showToast(
+          `Hay ${r.newTransitionsCount} alertas nuevas, pero falta vincular Telegram en Finanzas.`,
+          "error"
+        );
+      } else {
+        showToast(
+          `Chequeo OK (${r.evaluatedCount} revisados, ${r.actionableCount} en zona, sin cambios nuevos).`
+        );
       }
     } catch {
-      // Ignorar si localStorage no está disponible
+      showToast("Error consultando /api/investments/check-alerts.", "error");
+    } finally {
+      setCheckingAlerts(false);
     }
-  }, []);
+  }, [showToast]);
 
   const fetchLivePrices = useCallback(
     async (forceRefresh = false) => {
@@ -259,22 +301,12 @@ export function FeaturedCedearsView({
     return { buyZone, upcoming, maxQuality, withRoom };
   }, [evaluations]);
 
-  const toggleWatchlist = useCallback((tickerUsa: string) => {
-    const key = tickerUsa.toUpperCase();
-    setWatchlistTickers((prev) => {
-      const exists = prev.includes(key);
-      const next = exists ? prev.filter((t) => t !== key) : [...prev, key];
-      try {
-        window.localStorage.setItem(
-          WATCHLIST_STORAGE_KEY,
-          JSON.stringify(next)
-        );
-      } catch {
-        // Ignorar fallo de storage
-      }
-      return next;
-    });
-  }, []);
+  const toggleWatchlist = useCallback(
+    (tickerUsa: string) => {
+      void toggleFeaturedWatchlist(tickerUsa.toUpperCase());
+    },
+    [toggleFeaturedWatchlist]
+  );
 
   const toggleCompare = useCallback(
     (tickerUsa: string) => {
@@ -505,6 +537,15 @@ export function FeaturedCedearsView({
               </span>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => void handleCheckAlertsNow()}
+            disabled={checkingAlerts}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100 disabled:opacity-60 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200"
+          >
+            <Bell className={cn("h-3.5 w-3.5", checkingAlerts && "animate-pulse")} />
+            {checkingAlerts ? "Chequeando..." : "Chequear alertas ahora"}
+          </button>
           <button
             type="button"
             onClick={() => void fetchLivePrices(true)}
@@ -1029,14 +1070,14 @@ export function FeaturedCedearsView({
                   <table className="w-full border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#e2dfd6] bg-[#f7f6f2] text-[10px] font-bold uppercase tracking-wider text-[#5e6573] dark:border-[#1f2735] dark:bg-[#0d1118] dark:text-[#9ca3af]">
-                        <th className="px-3.5 py-3">Empresa / Informe</th>
+                        <th className="px-3.5 py-3">Empresa</th>
                         <th className="px-3 py-3 text-right">Precio Hoy</th>
                         <th className="px-3 py-3">Estado / Tramo</th>
-                        <th className="px-3 py-3 text-right">FV Base vs. M*</th>
+                        <th className="px-3 py-3 text-right">FV Base</th>
                         <th className="px-3 py-3 text-right">MoS Hoy</th>
                         <th className="px-3 py-3 text-right">RTP 10a est.</th>
                         <th className="px-3 py-3 text-center">Check</th>
-                        <th className="px-3 py-3">Moat / Conv. / WT</th>
+                        <th className="px-3 py-3">Moat / Conv.</th>
                         <th className="px-3 py-3">Tu Cartera</th>
                         <th className="px-3.5 py-3 text-right">Acciones</th>
                       </tr>
@@ -1048,7 +1089,6 @@ export function FeaturedCedearsView({
                         const moatMeta = MOAT_META[item.moat];
                         const convMeta = CONVICTION_META[item.conviccion];
                         const wsMeta = WEIGHT_STATUS_META[portfolioFit.weightStatus];
-                        const tax = getCountryDividendTaxInfo(item.pais);
                         const isStarred = watchlistTickers.includes(item.tickerUsa);
                         const isCompared = compareTickers.includes(item.tickerUsa);
 
@@ -1068,36 +1108,27 @@ export function FeaturedCedearsView({
                                 onClick={() => setDetailTicker(item.tickerUsa)}
                                 className="text-left group"
                               >
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono-num text-sm font-bold text-[#111318] group-hover:text-indigo-600 dark:text-[#f3f4f6] dark:group-hover:text-indigo-400">
-                                    {item.tickerUsa}
-                                  </span>
-                                  {item.tickerCedear ? (
-                                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono-num text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
-                                      {item.tickerCedear} {item.ratioCedear}:1
-                                    </span>
-                                  ) : (
-                                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-                                      USA
-                                    </span>
-                                  )}
-                                  {item.tieneActualizacion && (
-                                    <span className="rounded bg-indigo-100/80 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
-                                      Act.
-                                    </span>
-                                  )}
-                                </div>
+                                <span className="font-mono-num text-sm font-bold text-[#111318] group-hover:text-indigo-600 dark:text-[#f3f4f6] dark:group-hover:text-indigo-400">
+                                  {item.tickerUsa}
+                                </span>
                                 <p className="mt-0.5 max-w-[205px] truncate font-semibold text-[#111318] dark:text-[#e5e7eb]">
                                   {item.nombre}
                                 </p>
                                 <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                  {item.sector} · {item.etiquetaFecha}
+                                  {item.sector}
                                 </p>
                               </button>
                             </td>
 
                             {/* Precio hoy */}
-                            <td className="px-3 py-3 text-right font-mono-num">
+                            <td
+                              className="px-3 py-3 text-right font-mono-num"
+                              title={
+                                !ev.isLivePrice
+                                  ? "Precio de referencia del informe"
+                                  : undefined
+                              }
+                            >
                               <div className="flex items-center justify-end gap-1">
                                 <span className="font-bold text-[#111318] dark:text-[#f3f4f6]">
                                   {formatFeaturedUsd(ev.effectivePriceUsd)}
@@ -1115,15 +1146,6 @@ export function FeaturedCedearsView({
                                   </span>
                                 )}
                               </div>
-                              {ev.cedearPriceArs !== null && (
-                                <p className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-400">
-                                  {formatFeaturedArs(ev.cedearPriceArs)}
-                                </p>
-                              )}
-                              <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                {ev.isLivePrice ? "En vivo" : "Ref."} ·{" "}
-                                {formatSignedPct(ev.priceChangeVsReportPct, 1)}
-                              </p>
                             </td>
 
                             {/* Estado / Tramo */}
@@ -1136,13 +1158,10 @@ export function FeaturedCedearsView({
                               </p>
                             </td>
 
-                            {/* FV RGG vs M* */}
+                            {/* FV Base */}
                             <td className="px-3 py-3 text-right font-mono-num">
                               <p className="font-bold text-[#111318] dark:text-[#f3f4f6]">
                                 {formatFeaturedUsd(item.fairValueBaseUsd)}
-                              </p>
-                              <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                M*: {formatFeaturedUsd(item.fairValueMorningstarUsd)}
                               </p>
                             </td>
 
@@ -1156,9 +1175,6 @@ export function FeaturedCedearsView({
                               >
                                 {formatSignedPct(ev.liveMoSRggPct, 1)}
                               </span>
-                              <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                Up {formatSignedPct(ev.liveUpsideRggPct, 0)}
-                              </p>
                             </td>
 
                             {/* RTP 10a est */}
@@ -1176,11 +1192,6 @@ export function FeaturedCedearsView({
                                   ? `${ev.estimatedLiveRtp10yPct.toFixed(1).replace(".", ",")}%`
                                   : "—"}
                               </span>
-                              {item.rtp10yPrecioObjetivoPct !== null && (
-                                <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                  Obj. {item.rtp10yPrecioObjetivoPct.toFixed(1).replace(".", ",")}%
-                                </p>
-                              )}
                             </td>
 
                             {/* Doble Check */}
@@ -1188,9 +1199,6 @@ export function FeaturedCedearsView({
                               <span className="font-bold text-[#111318] dark:text-[#f3f4f6]">
                                 {item.dobleCheckPrecioInforme}/{item.dobleCheckTotal}
                               </span>
-                              <p className="text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                obj {item.dobleCheckPrecioObjetivo}/{item.dobleCheckTotal}
-                              </p>
                             </td>
 
                             {/* Calidad */}
@@ -1203,13 +1211,6 @@ export function FeaturedCedearsView({
                                   {convMeta.shortLabel}
                                 </Badge>
                               </div>
-                              <p className="mt-1 text-[10px] text-[#747b88] dark:text-[#9ca3af]">
-                                {item.pesoSugeridoMinPct}–{item.pesoSugeridoMaxPct}% cart.
-                                {tax?.withholdingPct !== null &&
-                                tax?.withholdingPct !== undefined
-                                  ? ` · WT ${tax.withholdingPct}%`
-                                  : ""}
-                              </p>
                             </td>
 
                             {/* Tu Cartera */}
@@ -1217,11 +1218,14 @@ export function FeaturedCedearsView({
                               <Badge className={cn("text-[10px]", wsMeta.badgeClass)}>
                                 {wsMeta.label}
                               </Badge>
-                              <p className="mt-1 font-mono-num text-[10px] text-[#5e6573] dark:text-[#9ca3af]">
-                                {portfolioFit.inPortfolio
-                                  ? `${portfolioFit.currentWeightPct.toFixed(1).replace(".", ",")}% (${formatFeaturedUsd(portfolioFit.currentPpcUsd)} PPC)`
-                                  : `Rango ${item.pesoSugeridoMinPct}–${item.pesoSugeridoMaxPct}%`}
-                              </p>
+                              {portfolioFit.inPortfolio && (
+                                <p className="mt-1 font-mono-num text-[10px] text-[#5e6573] dark:text-[#9ca3af]">
+                                  {portfolioFit.currentWeightPct
+                                    .toFixed(1)
+                                    .replace(".", ",")}
+                                  %
+                                </p>
+                              )}
                             </td>
 
                             {/* Acciones */}

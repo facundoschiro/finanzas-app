@@ -60,6 +60,42 @@ async function requireAuthenticatedInvestmentsClient() {
   return { ok: true as const, supabase, user };
 }
 
+function isMissingColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    /column|schema cache/i.test(error.message ?? "")
+  );
+}
+
+const FixedIncomeMetaSchema = z.object({
+  fechaEmision: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  fechaVencimiento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  cuponAnualPct: z.number().min(0).max(100),
+  frecuenciaCupon: z.enum([
+    "MENSUAL",
+    "TRIMESTRAL",
+    "SEMESTRAL",
+    "ANUAL",
+    "BULLET",
+  ]),
+  tipoAmortizacion: z.enum(["BULLET", "ESCALONADA"]),
+  monedaPago: z.enum(["ARS", "USD"]),
+  amortizacionesPersonalizadas: z
+    .array(
+      z.object({
+        fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        porcentajeVn: z.number().min(0).max(100),
+      })
+    )
+    .max(60)
+    .optional(),
+  notas: z.string().trim().max(500).optional(),
+});
+
 const SettingsSchema = z.object({
   dolar_referencia: z.enum(["CCL", "MEP"]),
   moneda_display: z.enum(["ARS", "USD"]),
@@ -67,6 +103,11 @@ const SettingsSchema = z.object({
   derechos_mercado_pct: z.number().min(0).max(10),
   iva_comisiones_pct: z.number().min(0).max(50),
   swr_default_pct: z.number().positive().max(20),
+  featured_watchlist: z.array(z.string().trim().min(1).max(24)).max(100).optional(),
+  telegram_alerts_enabled: z.boolean().optional(),
+  target_weights_json: z
+    .record(z.string().max(40), z.number().min(0).max(100))
+    .optional(),
 });
 
 const AssetInputSchema = z.object({
@@ -97,6 +138,7 @@ const AssetInputSchema = z.object({
   en_watchlist: z.boolean().optional(),
   precio_manual_ars: z.number().positive().nullable().optional(),
   precio_manual_usd: z.number().positive().nullable().optional(),
+  fixed_income_meta: FixedIncomeMetaSchema.nullable().optional(),
 });
 
 const TransactionInputSchema = z.object({
@@ -128,6 +170,9 @@ function revalidateInvestmentsRoutes() {
   revalidatePath("/inversiones/destacados");
   revalidatePath("/inversiones/fair-value");
   revalidatePath("/inversiones/arbitraje");
+  revalidatePath("/inversiones/renta-fija");
+  revalidatePath("/inversiones/rebalanceo");
+  revalidatePath("/inversiones/impuestos");
   revalidatePath("/inversiones/retiro");
   revalidatePath("/inversiones/ajustes");
 }
@@ -160,6 +205,12 @@ function normalizeNumericAsset(row: Record<string, unknown>): InvestmentAsset {
     precio_manual_usd:
       row.precio_manual_usd !== null && row.precio_manual_usd !== undefined
         ? Number(row.precio_manual_usd)
+        : null,
+    fixed_income_meta:
+      row.fixed_income_meta &&
+      typeof row.fixed_income_meta === "object" &&
+      !Array.isArray(row.fixed_income_meta)
+        ? (row.fixed_income_meta as InvestmentAsset["fixed_income_meta"])
         : null,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
@@ -206,17 +257,46 @@ export async function upsertInvestmentSettingsAction(
     return { ok: false, error: "Configuración inválida." };
   }
 
-  const { data, error } = await auth.supabase
+  const basePayload = {
+    user_id: auth.user.id,
+    dolar_referencia: parsed.data.dolar_referencia,
+    moneda_display: parsed.data.moneda_display,
+    comision_broker_pct: parsed.data.comision_broker_pct,
+    derechos_mercado_pct: parsed.data.derechos_mercado_pct,
+    iva_comisiones_pct: parsed.data.iva_comisiones_pct,
+    swr_default_pct: parsed.data.swr_default_pct,
+  };
+
+  const extPayload: Record<string, unknown> = { ...basePayload };
+  if (parsed.data.featured_watchlist !== undefined) {
+    extPayload.featured_watchlist = Array.from(
+      new Set(
+        parsed.data.featured_watchlist.map((t) => t.trim().toUpperCase()).filter(Boolean)
+      )
+    );
+  }
+  if (parsed.data.telegram_alerts_enabled !== undefined) {
+    extPayload.telegram_alerts_enabled = parsed.data.telegram_alerts_enabled;
+  }
+  if (parsed.data.target_weights_json !== undefined) {
+    extPayload.target_weights_json = parsed.data.target_weights_json;
+  }
+
+  let { data, error } = await auth.supabase
     .from("inv_user_settings")
-    .upsert(
-      {
-        user_id: auth.user.id,
-        ...parsed.data,
-      },
-      { onConflict: "user_id" }
-    )
+    .upsert(extPayload, { onConflict: "user_id" })
     .select("*")
     .single();
+
+  if (error && isMissingColumnError(error)) {
+    const fallback = await auth.supabase
+      .from("inv_user_settings")
+      .upsert(basePayload, { onConflict: "user_id" })
+      .select("*")
+      .single();
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error || !data) {
     return {
@@ -236,10 +316,87 @@ export async function upsertInvestmentSettingsAction(
       derechos_mercado_pct: Number(data.derechos_mercado_pct),
       iva_comisiones_pct: Number(data.iva_comisiones_pct),
       swr_default_pct: Number(data.swr_default_pct),
+      featured_watchlist: Array.isArray(data.featured_watchlist)
+        ? data.featured_watchlist.filter((x: unknown): x is string => typeof x === "string")
+        : parsed.data.featured_watchlist ?? [],
+      telegram_alerts_enabled:
+        typeof data.telegram_alerts_enabled === "boolean"
+          ? data.telegram_alerts_enabled
+          : parsed.data.telegram_alerts_enabled ?? true,
+      target_weights_json:
+        data.target_weights_json && typeof data.target_weights_json === "object"
+          ? (data.target_weights_json as Record<string, number>)
+          : parsed.data.target_weights_json ?? {},
       created_at: data.created_at,
       updated_at: data.updated_at,
     },
   };
+}
+
+export async function updateFeaturedWatchlistAction(
+  tickers: string[]
+): Promise<{ ok: true; watchlist: string[] } | { ok: false; error: string }> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const clean = Array.from(
+    new Set(tickers.map((t) => t.trim().toUpperCase()).filter(Boolean))
+  ).slice(0, 100);
+
+  const { error } = await auth.supabase
+    .from("inv_user_settings")
+    .upsert(
+      { user_id: auth.user.id, featured_watchlist: clean },
+      { onConflict: "user_id" }
+    );
+
+  if (error) {
+    return {
+      ok: false,
+      error: isMissingColumnError(error)
+        ? "Falta aplicar la migración 0011_investments_suite_v4.sql en Supabase."
+        : error.message,
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return { ok: true, watchlist: clean };
+}
+
+export async function saveTargetWeightsAction(
+  weights: Record<string, number>
+): Promise<{ ok: true; weights: Record<string, number> } | { ok: false; error: string }> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const sanitized: Record<string, number> = {};
+  for (const [k, val] of Object.entries(weights)) {
+    const key = k.trim();
+    if (!key) continue;
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 0 && num <= 100) {
+      sanitized[key] = Math.round(num * 100) / 100;
+    }
+  }
+
+  const { error } = await auth.supabase
+    .from("inv_user_settings")
+    .upsert(
+      { user_id: auth.user.id, target_weights_json: sanitized },
+      { onConflict: "user_id" }
+    );
+
+  if (error) {
+    return {
+      ok: false,
+      error: isMissingColumnError(error)
+        ? "Falta aplicar la migración 0011_investments_suite_v4.sql en Supabase."
+        : error.message,
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return { ok: true, weights: sanitized };
 }
 
 export async function upsertInvestmentAssetAction(
@@ -255,7 +412,7 @@ export async function upsertInvestmentAssetAction(
 
   const v = parsed.data;
   const ticker = v.ticker.toUpperCase();
-  const payload = {
+  const basePayload = {
     user_id: auth.user.id,
     ticker,
     ticker_usd: v.ticker_usd ? v.ticker_usd.toUpperCase() : null,
@@ -272,22 +429,74 @@ export async function upsertInvestmentAssetAction(
     precio_manual_ars: v.precio_manual_ars ?? null,
     precio_manual_usd: v.precio_manual_usd ?? null,
   };
+  const payload =
+    v.fixed_income_meta !== undefined
+      ? { ...basePayload, fixed_income_meta: v.fixed_income_meta }
+      : basePayload;
 
-  const query = v.id
-    ? auth.supabase
-        .from("inv_assets")
-        .update(payload)
-        .eq("id", v.id)
-        .eq("user_id", auth.user.id)
-    : auth.supabase
-        .from("inv_assets")
-        .upsert(payload, { onConflict: "user_id,ticker" });
+  const runSave = (body: Record<string, unknown>) =>
+    (v.id
+      ? auth.supabase
+          .from("inv_assets")
+          .update(body)
+          .eq("id", v.id)
+          .eq("user_id", auth.user.id)
+      : auth.supabase
+          .from("inv_assets")
+          .upsert(body, { onConflict: "user_id,ticker" })
+    )
+      .select("*")
+      .single();
 
-  const { data, error } = await query.select("*").single();
+  let { data, error } = await runSave(payload);
+  if (error && isMissingColumnError(error) && v.fixed_income_meta !== undefined) {
+    const fallback = await runSave(basePayload);
+    data = fallback.data;
+    error = fallback.error;
+  }
+
   if (error || !data) {
     return {
       ok: false,
       error: error?.message ?? "No se pudo guardar el activo.",
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return {
+    ok: true,
+    asset: normalizeNumericAsset(data as Record<string, unknown>),
+  };
+}
+
+export async function updateAssetFixedIncomeMetaAction(params: {
+  assetId: string;
+  fixed_income_meta: InvestmentAsset["fixed_income_meta"];
+}): Promise<{ ok: true; asset: InvestmentAsset } | { ok: false; error: string }> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  if (params.fixed_income_meta !== null && params.fixed_income_meta !== undefined) {
+    const parsed = FixedIncomeMetaSchema.safeParse(params.fixed_income_meta);
+    if (!parsed.success) {
+      return { ok: false, error: "Metadatos de renta fija inválidos." };
+    }
+  }
+
+  const { data, error } = await auth.supabase
+    .from("inv_assets")
+    .update({ fixed_income_meta: params.fixed_income_meta ?? null })
+    .eq("id", params.assetId)
+    .eq("user_id", auth.user.id)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    return {
+      ok: false,
+      error: isMissingColumnError(error)
+        ? "Falta aplicar la migración 0011_investments_suite_v4.sql en Supabase."
+        : error?.message ?? "No se pudo guardar el cronograma.",
     };
   }
 
@@ -446,6 +655,120 @@ export async function createInvestmentTransactionAction(
   };
 }
 
+export async function bulkCreateInvestmentTransactionsAction(
+  inputs: z.infer<typeof TransactionInputSchema>[]
+): Promise<
+  | {
+      ok: true;
+      assets: InvestmentAsset[];
+      transactions: InvestmentTransaction[];
+    }
+  | { ok: false; error: string }
+> {
+  const auth = await requireAuthenticatedInvestmentsClient();
+  if (!auth.ok) return auth;
+
+  const parsed = z.array(TransactionInputSchema).min(1).max(500).safeParse(inputs);
+  if (!parsed.success) {
+    return { ok: false, error: "El lote contiene filas con formato inválido." };
+  }
+
+  for (const v of parsed.data) {
+    if ((v.tipo === "COMPRA" || v.tipo === "VENTA") && v.cantidad <= 0) {
+      return { ok: false, error: "Todas las compras/ventas deben tener cantidad mayor a 0." };
+    }
+    if (v.tipo === "SPLIT" && (!v.split_factor || v.split_factor <= 0)) {
+      return { ok: false, error: "Factor de split inválido en el lote." };
+    }
+    if (v.tipo === "DIVIDENDO" && v.precio_unitario <= 0) {
+      return { ok: false, error: "Todos los dividendos deben tener monto mayor a 0." };
+    }
+  }
+
+  const { data: existingAssetsData, error: existingErr } = await auth.supabase
+    .from("inv_assets")
+    .select("*")
+    .eq("user_id", auth.user.id);
+
+  if (existingErr) {
+    return { ok: false, error: existingErr.message };
+  }
+
+  const byId = new Map<string, InvestmentAsset>();
+  const byTicker = new Map<string, InvestmentAsset>();
+  for (const rawRow of existingAssetsData ?? []) {
+    const asset = normalizeNumericAsset(rawRow as Record<string, unknown>);
+    byId.set(asset.id, asset);
+    byTicker.set(asset.ticker.toUpperCase(), asset);
+  }
+
+  const touchedAssets = new Map<string, InvestmentAsset>();
+  const txPayloads: Record<string, unknown>[] = [];
+
+  for (const v of parsed.data) {
+    let resolvedAsset: InvestmentAsset | null = v.asset_id
+      ? byId.get(v.asset_id) ?? null
+      : null;
+
+    if (!resolvedAsset && v.new_asset) {
+      const upperTicker = v.new_asset.ticker.trim().toUpperCase();
+      resolvedAsset = byTicker.get(upperTicker) ?? null;
+      if (!resolvedAsset) {
+        const assetResult = await upsertInvestmentAssetAction(v.new_asset);
+        if (!assetResult.ok) {
+          return assetResult;
+        }
+        resolvedAsset = assetResult.asset;
+        byId.set(resolvedAsset.id, resolvedAsset);
+        byTicker.set(resolvedAsset.ticker.toUpperCase(), resolvedAsset);
+      }
+    }
+
+    if (!resolvedAsset) {
+      return { ok: false, error: "No se pudo resolver uno de los activos del lote." };
+    }
+
+    touchedAssets.set(resolvedAsset.id, resolvedAsset);
+    txPayloads.push({
+      user_id: auth.user.id,
+      asset_id: resolvedAsset.id,
+      tipo: v.tipo,
+      fecha: v.fecha,
+      cantidad: v.cantidad,
+      precio_unitario: v.precio_unitario,
+      moneda: v.moneda,
+      comision: v.comision,
+      impuestos: v.impuestos,
+      fx_rate_snapshot: v.fx_rate_snapshot,
+      fx_rate_tipo: v.fx_rate_tipo,
+      split_factor: v.split_factor ?? null,
+      broker: v.broker ?? null,
+      notas: v.notas ?? null,
+    });
+  }
+
+  const { data: insertedRows, error: insertErr } = await auth.supabase
+    .from("inv_transactions")
+    .insert(txPayloads)
+    .select("*");
+
+  if (insertErr || !insertedRows) {
+    return {
+      ok: false,
+      error: insertErr?.message ?? "No se pudo guardar el lote de operaciones.",
+    };
+  }
+
+  revalidateInvestmentsRoutes();
+  return {
+    ok: true,
+    assets: Array.from(touchedAssets.values()),
+    transactions: insertedRows.map((r) =>
+      normalizeNumericTx(r as Record<string, unknown>)
+    ),
+  };
+}
+
 export async function updateInvestmentTransactionAction(
   txId: string,
   input: Omit<z.infer<typeof TransactionInputSchema>, "new_asset">
@@ -532,6 +855,8 @@ const RetirementScenarioSchema = z.object({
   usar_datos_finanzas: z.boolean().default(false),
   ventana_finanzas_meses: z.union([z.literal(3), z.literal(6), z.literal(12)]).default(6),
   es_principal: z.boolean().default(false),
+  volatilidad_anual_pct: z.number().min(0).max(80).optional(),
+  ingreso_pasivo_extra_usd: z.number().min(0).max(1_000_000).optional(),
 });
 
 function normalizeScenarioRow(row: Record<string, unknown>): RetirementScenario {
@@ -551,6 +876,16 @@ function normalizeScenarioRow(row: Record<string, unknown>): RetirementScenario 
     usar_datos_finanzas: Boolean(row.usar_datos_finanzas),
     ventana_finanzas_meses: ventana,
     es_principal: Boolean(row.es_principal),
+    volatilidad_anual_pct:
+      row.volatilidad_anual_pct !== undefined &&
+      row.volatilidad_anual_pct !== null
+        ? Number(row.volatilidad_anual_pct)
+        : 15,
+    ingreso_pasivo_extra_usd:
+      row.ingreso_pasivo_extra_usd !== undefined &&
+      row.ingreso_pasivo_extra_usd !== null
+        ? Number(row.ingreso_pasivo_extra_usd)
+        : 0,
     created_at: row.created_at ? String(row.created_at) : undefined,
     updated_at: row.updated_at ? String(row.updated_at) : undefined,
   };
@@ -570,7 +905,7 @@ export async function upsertRetirementScenarioAction(
   }
 
   const v = parsed.data;
-  const payload = {
+  const basePayload = {
     user_id: auth.user.id,
     nombre: v.nombre,
     capital_inicial_usd: v.capital_inicial_usd,
@@ -584,16 +919,31 @@ export async function upsertRetirementScenarioAction(
     ventana_finanzas_meses: v.ventana_finanzas_meses,
     es_principal: v.es_principal,
   };
+  const extPayload = {
+    ...basePayload,
+    volatilidad_anual_pct: v.volatilidad_anual_pct ?? 15,
+    ingreso_pasivo_extra_usd: v.ingreso_pasivo_extra_usd ?? 0,
+  };
 
-  const query = v.id
-    ? auth.supabase
-        .from("inv_retirement_scenarios")
-        .update(payload)
-        .eq("id", v.id)
-        .eq("user_id", auth.user.id)
-    : auth.supabase.from("inv_retirement_scenarios").insert(payload);
+  const runSave = (body: Record<string, unknown>) =>
+    (v.id
+      ? auth.supabase
+          .from("inv_retirement_scenarios")
+          .update(body)
+          .eq("id", v.id)
+          .eq("user_id", auth.user.id)
+      : auth.supabase.from("inv_retirement_scenarios").insert(body)
+    )
+      .select("*")
+      .single();
 
-  const { data, error } = await query.select("*").single();
+  let { data, error } = await runSave(extPayload);
+  if (error && isMissingColumnError(error)) {
+    const fallback = await runSave(basePayload);
+    data = fallback.data;
+    error = fallback.error;
+  }
+
   if (error || !data) {
     return {
       ok: false,

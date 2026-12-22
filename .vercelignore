@@ -1,0 +1,7 @@
+CEDEARs Destacados/
+.agents/
+tests/
+supabase/
+*.tsbuildinfo
+.env*.local
+coverage/

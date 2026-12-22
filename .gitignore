@@ -12,3 +12,5 @@ dist/
 .agents/
 skills-lock.json
 CEDEARs Destacados/
+*.log
+coverage/
